@@ -1,6 +1,6 @@
 # PSConfEU
 
-A module for gathering information about PSConfEU agenda from Sessionize, tested on Windows, Mac and Linux for Windows PowerShell and pwsh
+PowerShell tools for exploring the PSConfEU 2027 programme from Sessionize. Commands return rich objects that work naturally with the PowerShell pipeline, with built-in filtering, short-lived response caching, and export to CSV, HTML, JSON, or Excel.
 
 
 [![.github/workflows/main.yml](https://github.com/PSConfEU/PSConfEU/actions/workflows/main.yml/badge.svg?branch=main)](https://github.com/PSConfEU/PSConfEU/actions/workflows/main.yml) 
@@ -40,37 +40,35 @@ or
 
 `Get-Help Get-PSConfEUSchedule -Full `
 
-# Get-PSConfEUSchedule
+## Schedule and session commands
 
-This will return the PSConfEU schedule from  the Sessionize API in a variety of formats
+The commands use the PSConfEU 2027 Sessionize event by default. Schedule and session commands return normalized session objects with `StartsAt`, `EndsAt`, `Date`, `Day`, `Room`, `Speakers`, and `SpeakerNames` properties.
 
-`Get-PSConfEUSchedule -Output excel -Show`  
+```powershell
+# Browse sessions in the pipeline
+Get-PSConfEUSession | Sort-Object StartsAt |
+    Format-Table Day, StartTime, EndTime, Room, SpeakerNames, Title
 
-Gets the PSConfEU Schedule from the Sessionize API and outputs to excel colour coded by session type, opens the file and saves it to the default temp directory 
+# Find sessions by speaker, title, room, or date (wildcards are supported)
+Get-PSConfEUSession -Speaker '*Smith*'
+Get-PSConfEUSession -Title '*PowerShell*' -Room '*Main*'
+Get-PSConfEUSession -Date '2027-06-08'
 
-![image](https://user-images.githubusercontent.com/6729780/208451965-77c25ff9-0f92-45b7-9be1-e163cdd2c28a.png)  
+# Search across title, speakers, and room
+Get-PSConfEUSchedule -Search '*automation*'
 
-`Get-PSConfEUSchedule  -Output Raw`
+# Retrieve event directory data
+Get-PSConfEUSpeaker
+Get-PSConfEURoom
+```
 
-Gets the PSConfEU Schedule from the Sessionize API and outputs as json on the screen
+`Get-PSConfEUSchedule` also supports `-Output Raw` for the unmodified Sessionize response and `-Output Json`, `Csv`, `Html`, or `Excel` for exports. File exports are saved to the system temporary directory by default; use `-FileDirectory` to choose another folder and `-Show` to open the result. Excel export requires the optional [ImportExcel](https://www.powershellgallery.com/packages/ImportExcel) module.
 
-![image](https://user-images.githubusercontent.com/6729780/208452166-e333c211-daf0-4daa-854b-b10db105bd0b.png)
+Sessionize responses are cached in memory for five minutes. Use `-CacheDurationMinutes 0` or `-NoCache` to always fetch fresh data, and `Clear-PSConfEUCache` to clear the cache explicitly.
 
-`Get-PSConfEUSchedule  -Output csv -Show`
-
-Gets the PSConfEU Schedule from the Sessionize API and outputs to csv, opens the file and saves it to the default temp directory
-
-![image](https://user-images.githubusercontent.com/6729780/208452475-4052fa54-31ee-4646-b919-b9006387726f.png)
-
-
-`Get-PSConfEUSchedule  -Output object`
-
-Gets the PSConfEU Schedule from the Sessionize API and outputs as a psobject on the screen useful for piping to Write-DbaDatatable for loading into a database
-
-![image](https://user-images.githubusercontent.com/6729780/208452605-9101663f-96ea-445d-a05c-573c8b972ecd.png)
-
-`Get-PSConfEUSchedule  -Output html -Show`
-
-Gets the PSConfEU Schedule from the Sessionize API and outputs to html, opens the file and saves it to the default temp directory
-
-![image](https://user-images.githubusercontent.com/6729780/208453264-fd6aaf52-3523-41dd-b431-848c58ec74c0.png)
+```powershell
+Get-PSConfEUSchedule -Output Csv -FileDirectory ./agenda
+Get-PSConfEUSchedule -Output Excel -Show
+Get-PSConfEUSchedule -Output Json
+Clear-PSConfEUCache
+```
