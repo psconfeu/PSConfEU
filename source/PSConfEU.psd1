@@ -15,7 +15,7 @@ RootModule = 'PSConfEU.psm1'
 ModuleVersion = '2.0.0'
 
 # Supported PSEditions
-# CompatiblePSEditions = @()
+CompatiblePSEditions = @('Desktop', 'Core')
 
 # ID used to uniquely identify this module
 GUID = 'ddaef87d-8633-43ec-ade3-094ed587e36d'
@@ -30,10 +30,10 @@ CompanyName = 'robsewell.com'
 Copyright = '(c) Rob Sewell. All rights reserved.'
 
 # Description of the functionality provided by this module
-Description = 'PowerShell tools for exploring and exporting the PSConfEU 2027 schedule, sessions, speakers, and rooms from Sessionize.'
+Description = 'Explore the PSConfEU (PowerShell Conference Europe) 2027 sessions, speakers, rooms and schedule from Sessionize as PowerShell objects, and export the schedule to JSON, CSV, HTML or Excel.'
 
 # Minimum version of the PowerShell engine required by this module
-# PowerShellVersion = ''
+PowerShellVersion = '5.1'
 
 # Name of the PowerShell host required by this module
 # PowerShellHostName = ''
@@ -63,7 +63,7 @@ Description = 'PowerShell tools for exploring and exporting the PSConfEU 2027 sc
 # TypesToProcess = @()
 
 # Format files (.ps1xml) to be loaded when importing this module
-# FormatsToProcess = @()
+FormatsToProcess = @('PSConfEU.format.ps1xml')
 
 # Modules to import as nested modules of the module specified in RootModule/ModuleToProcess
 # NestedModules = @()

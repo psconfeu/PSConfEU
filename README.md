@@ -1,6 +1,6 @@
 # PSConfEU
 
-PowerShell tools for exploring the PSConfEU 2027 programme from Sessionize. Commands return rich objects that work naturally with the PowerShell pipeline, with built-in filtering, short-lived response caching, and export to CSV, HTML, JSON, or Excel.
+PowerShell commands for exploring the PSConfEU 2027 sessions, speakers, rooms and schedule from Sessionize. They return objects that work with the pipeline, and can export the schedule to JSON, CSV, HTML or Excel. The module runs on Windows PowerShell 5.1 and PowerShell 7.
 
 
 [![.github/workflows/main.yml](https://github.com/PSConfEU/PSConfEU/actions/workflows/main.yml/badge.svg?branch=main)](https://github.com/PSConfEU/PSConfEU/actions/workflows/main.yml) 
@@ -40,35 +40,73 @@ or
 
 `Get-Help Get-PSConfEUSchedule -Full `
 
-## Schedule and session commands
+## Sessions, speakers and rooms
 
-The commands use the PSConfEU 2027 Sessionize event by default. Schedule and session commands return normalized session objects with `StartsAt`, `EndsAt`, `Date`, `Day`, `Room`, `Speakers`, and `SpeakerNames` properties.
+The commands read PSConfEU 2027 from Sessionize by default and return objects, so they work with the rest of PowerShell.
 
 ```powershell
-# Browse sessions in the pipeline
-Get-PSConfEUSession | Sort-Object StartsAt |
-    Format-Table Day, StartTime, EndTime, Room, SpeakerNames, Title
+# Every session, whether or not it has a time yet
+Get-PSConfEUSession
 
-# Find sessions by speaker, title, room, or date (wildcards are supported)
+# Find sessions. Title, Speaker and Room accept wildcards; Search looks everywhere
 Get-PSConfEUSession -Speaker '*Smith*'
-Get-PSConfEUSession -Title '*PowerShell*' -Room '*Main*'
-Get-PSConfEUSession -Date '2027-06-08'
+Get-PSConfEUSession -Title '*PowerShell*' -Room 'Main*'
+Get-PSConfEUSession -Search Pester
 
-# Search across title, speakers, and room
-Get-PSConfEUSchedule -Search '*automation*'
-
-# Retrieve event directory data
-Get-PSConfEUSpeaker
+# Speakers and rooms
+Get-PSConfEUSpeaker -Name '*Smith*' | Format-List FullName, TagLine, Bio, Sessions
 Get-PSConfEURoom
+
+# The commands work together in the pipeline
+Get-PSConfEUSpeaker -Name '*Smith*' | Get-PSConfEUSession
+Get-PSConfEUSession -Search Pester | Get-PSConfEUSpeaker
 ```
 
-`Get-PSConfEUSchedule` also supports `-Output Raw` for the unmodified Sessionize response and `-Output Json`, `Csv`, `Html`, or `Excel` for exports. File exports are saved to the system temporary directory by default; use `-FileDirectory` to choose another folder and `-Show` to open the result. Excel export requires the optional [ImportExcel](https://www.powershellgallery.com/packages/ImportExcel) module.
+A session has `Title`, `Description`, `Speakers`, `SpeakerNames`, `Room`, `StartsAt`, `EndsAt`, `Date`, `Day`, `StartTime`, `EndTime`, `Duration` and `Status`. The categories and questions that the organisers defined in Sessionize are added as properties named after their titles. For 2027 these are `SessionFormat`, `PowerShellAudience`, `Technologies`, `TechnologyAudience` and `OneLiner`.
 
-Sessionize responses are cached in memory for five minutes. Use `-CacheDurationMinutes 0` or `-NoCache` to always fetch fresh data, and `Clear-PSConfEUCache` to clear the cache explicitly.
+```powershell
+Get-PSConfEUSession | Where-Object Technologies -contains 'Azure'
+Get-PSConfEUSession | Group-Object { $_.SessionFormat } -NoElement
+```
+
+## Tab completion
+
+Speaker names, room names, session titles and schedule dates complete with <kbd>Tab</kbd>, from any part of the value. The first completion in a session asks Sessionize for the data; after that it comes from the cache.
+
+```powershell
+Get-PSConfEUSession -Speaker smi<Tab>
+Get-PSConfEUSession -Title pester<Tab>
+Get-PSConfEUSchedule -Date <Ctrl+Space>
+```
+
+## The schedule
+
+`Get-PSConfEUSchedule` returns only the sessions that have a time, in running order. Until the schedule is published it returns nothing and writes a warning. It takes the same filters as `Get-PSConfEUSession`, and `-Date` for one day.
+
+```powershell
+Get-PSConfEUSchedule -Date 2027-06-08 | Format-Table StartTime, EndTime, Room, SpeakerNames, Title
+```
+
+`-Output` chooses what you get back:
+
+| Output | Result |
+| --- | --- |
+| `Object` (default) | Session objects |
+| `Json` | A JSON string |
+| `Csv`, `Html`, `Excel` | A file, which is returned as a `FileInfo` |
+| `Raw` | The data exactly as Sessionize sent it, without filtering |
+
+Files are saved in the temporary directory of the current user. Use `-FileDirectory` to choose another directory and `-Show` to open the file. Excel needs the [ImportExcel](https://www.powershellgallery.com/packages/ImportExcel) module.
 
 ```powershell
 Get-PSConfEUSchedule -Output Csv -FileDirectory ./agenda
 Get-PSConfEUSchedule -Output Excel -Show
-Get-PSConfEUSchedule -Output Json
-Clear-PSConfEUCache
 ```
+
+## Caching
+
+All commands share one request to Sessionize, and its result is kept in memory for five minutes. Use `-NoCache` to request the data again now, `-CacheDurationMinutes` to change the time, and `Clear-PSConfEUCache` to empty the cache.
+
+## More help
+
+`Get-Help about_PSConfEU`

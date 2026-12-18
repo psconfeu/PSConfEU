@@ -3,50 +3,28 @@ BeforeDiscovery {
     $ModuleBase = (Get-Module -Name $ModuleName -ListAvailable).ModuleBase
     $commands = Get-Command -Module $ModuleName -CommandType Cmdlet, Function
 }
-Describe 'PSScriptAnalyzer rule-sets' -Tag Build , ScriptAnalyzer {
+Describe 'PSScriptAnalyzer' -Tag Build, ScriptAnalyzer {
     BeforeDiscovery {
-        $script:ModuleName = 'PSConfEU'
-        $ModuleBase = (Get-Module -Name $ModuleName -ListAvailable).ModuleBase
-        $Rules = Get-ScriptAnalyzerRule
-        $scripts = Get-ChildItem $ModuleBase -Include *.ps1, *.psm1, *.psd1 -Recurse | Where-Object fullname -NotMatch 'classes'
-        # Get last commit that was merged from main
-        $lastCommit = git log --grep="Updated Version Number and docs from master" -1 --format='%H'
-        # Get the files that have been altered in since the last merge from master
-        $scripts = git diff --name-only $lastCommit HEAD | Where-Object { $psitem.EndsWith('ps1') }
-        # only the ones in these folders
-        $scripts = $scripts | Where-Object { ($_ -like 'internal*') -or ($_ -like 'functions*') -or ( $_ -like 'checks*') }
+        $repositoryRoot = Split-Path -Path $PSScriptRoot -Parent
+        $scripts = Get-ChildItem -Path (Join-Path $repositoryRoot 'source') -Include *.ps1, *.psm1, *.psd1 -Recurse |
+            ForEach-Object { @{ Name = $_.Name; Path = $_.FullName; Settings = Join-Path $repositoryRoot 'PSScriptAnalyzerSettings.psd1' } }
     }
 
+    It '<Name> should follow the Script Analyzer rules' -ForEach $scripts {
+        $failures = @(Invoke-ScriptAnalyzer -Path $Path -Settings $Settings)
+        $because = ($failures | ForEach-Object { 'line {0}: {1} {2}' -f $_.Line, $_.RuleName, $_.Message }) -join '; '
 
-
-    Context 'Checking PSScriptAnalyzer on Script <_>' -ForEach $scripts {
-
-        BeforeDiscovery {
-            $PsScriptAnalyzerSettings = '/workspace/PSScriptAnalyzerSettings.psd1'
-            $scriptpath = Join-Path -Path $ModuleBase -ChildPath $PsItem
-            
-            $Tests = $rules.ForEach{
-                @{
-                    scriptpath               = $scriptpath
-                    RuleName                 = $_.RuleName
-                    PsScriptAnalyzerSettings = $PsScriptAnalyzerSettings
-                }
-            }
-        }
-
-        It 'The Script Analyzer Rule <_.RuleName> Should not fail' -ForEach $Tests {
-            $rulefailures = Invoke-ScriptAnalyzer -Path $PsItem.scriptpath -IncludeRule $PsItem.RuleName -Settings $PsItem.PsScriptAnalyzerSettings
-            $message = ($rulefailures | Select-Object Message -Unique).Message
-            $lines = $rulefailures.Line -join ','
-            $Because = 'Script Analyzer says the rules have been broken on lines {3} with Message {0} Check in VSCode Problems tab or Run Invoke-ScriptAnalyzer -Script {1} -Settings {2}' -f $message, $scriptpath, $PsScriptAnalyzerSettings, $lines
-            $rulefailures.Count | Should -Be 0 -Because $Because
-        }
+        $failures | Should -HaveCount 0 -Because $because
     }
 }
-
-
-
 Describe 'Testing help for <_.Name>' -Tag Help -ForEach $commands {
+
+    BeforeDiscovery {
+        # -ForEach is evaluated during discovery, so the examples have to exist here too.
+        $Help = Get-Help $PsItem.Name -ErrorAction SilentlyContinue
+        # Get-Help lists every parameter except the common ones.
+        $Parameters = @($Help.parameters.parameter | Where-Object { $_ -and $_.name -notin 'Confirm', 'WhatIf' })
+    }
 
     BeforeAll {
         $Help = Get-Help $PsItem.Name -ErrorAction SilentlyContinue
@@ -82,13 +60,14 @@ Describe 'Testing help for <_.Name>' -Tag Help -ForEach $commands {
         }
     }
 
-    Context 'Parameters help' {
-        It 'Parameter <_.name> should have help' -ForEach ($command.ParameterSets.Parameters | Where-Object Name -NotIn 'Debug', 'ErrorAction', 'ErrorVariable', 'InformationAction', 'InformationVariable', 'OutBuffer', 'OutVariable', 'PipelineVariable', 'Verbose', 'WarningAction', 'WarningVariable', 'Confirm', 'WhatIf') {
-            $Because = 'Every parameter should have help and we are good citizens and write good help'
-            $_.Description.Text | Should -Not -BeNullOrEmpty -Because $Because
-            $_.Description.Text | Should -Not -Be 'Parameter description' -Because $Because
+    # A command without parameters has nothing to check, and Pester 6 rejects an empty -ForEach.
+    if ($Parameters) {
+        Context 'Parameters help' {
+            It 'Parameter <_.name> should have help' -ForEach $Parameters {
+                $Because = 'Every parameter should have help and we are good citizens and write good help'
+                $_.description.Text | Should -Not -BeNullOrEmpty -Because $Because
+                $_.description.Text | Should -Not -Be 'Parameter description' -Because $Because
+            }
         }
     }
 }
-
-

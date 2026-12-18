@@ -4,19 +4,14 @@ BeforeDiscovery {
     $file = 'PATH TO \SpeakerRequests.xlsx'
     $SpeakerRequests = Import-Excel -Path $file -WorksheetName SpeakerRequests
 
-    $Schedule = Get-PSConfEUSchedule -Output object
-    $plenarysessions = 'Registration', 'Quick Break', 'Closing Keynote and Prize Giving', 'End - TearDown', 'Coffee Break', 'Lunch', 'Free Time', 'Prize Giving', 'Party', 'Pub Quiz', 'Keynote by The Community'
+    $plenarysessions = 'Registration', 'Quick Break', 'Closing Keynote and Prize Giving', 'End - TearDown', 'Coffee Break', 'Lunch', 'Free Time', 'Prize Giving', 'Party', 'Pub Quiz', 'Keynote by The Community', 'Opening Keynote'
 
-    $Rooms = ($Schedule[0].psobject.properties | Where-Object { $_.Name -notin 'Day', 'Date', 'StartTime', 'EndTime', 'All Rooms' }).Name
-    $Checking = $Schedule | Where-Object { $PsItem.'All Rooms'.Trim() -notin $plenarysessions -and $PsItem.Auditorium.Trim() -ne 'Opening Keynote' } | ForEach-Object {
-        $Speakers = @{Name = 'Speakers'; Expression = { $_.psobject.properties | Where-Object Name -In $rooms | ForEach-Object { ($_.value -Split "`n")[1] } } }
-        $PsItem | select Day, StartTime, EndTime, $Speakers
-    }
-    $Thursday = $Checking | Where-Object Day -EQ 'Thursday'
-    $Friday = $Checking | Where-Object Day -EQ 'Friday'
-    $Saturday = $Checking | Where-Object Day -EQ 'Saturday'
+    # One row for each scheduled session that speakers could have asked about.
+    # Speakers is an array of names, so -Like matches any of them.
+    $Checking = Get-PSConfEUSchedule -NoCache |
+        Where-Object { -not $PsItem.IsServiceSession -and $PsItem.Title.Trim() -notin $plenarysessions } |
+        Select-Object Day, StartTime, EndTime, Speakers
 }
-
 Describe "Ensuring <_.'Speaker Name'> available days are granted" -ForEach ($SpeakerRequests | where Available -NE 0) {
     BeforeDiscovery {
         $Available = $Psitem.Available

@@ -1,0 +1,101 @@
+TOPIC
+    about_PSConfEU
+
+SHORT DESCRIPTION
+    Explore the sessions, speakers, rooms and schedule of PSConfEU (PowerShell
+    Conference Europe) from Sessionize as PowerShell objects.
+
+LONG DESCRIPTION
+    The PSConfEU module reads the public Sessionize data of the conference and
+    returns it as objects that work with the pipeline.
+
+    Get-PSConfEUSession
+        Every session, whether or not it has a time and a room yet.
+
+    Get-PSConfEUSchedule
+        Only the sessions that are on the schedule, in running order. It can
+        also return JSON, or save a CSV, HTML or Excel file.
+
+    Get-PSConfEUSpeaker
+        The speakers, with the titles of their sessions.
+
+    Get-PSConfEURoom
+        The rooms. These exist once the schedule has been built.
+
+    Clear-PSConfEUCache
+        Removes the data that the module keeps in memory.
+
+    SESSION AND SPEAKER OBJECTS
+    The IDs that Sessionize uses are already resolved, so a session has the
+    names of its speakers in Speakers and the name of its room in Room.
+
+    The organisers define categories and questions in Sessionize, and they are
+    different every year. Each one becomes a property named after its title
+    without spaces. For 2027 that gives sessions the properties SessionFormat,
+    PowerShellAudience, Technologies, TechnologyAudience and OneLiner. Category
+    properties are always string arrays, so -contains and -in work on them.
+
+    Until the schedule is published, StartsAt, EndsAt, Date, Day, StartTime,
+    EndTime, Duration and Room are empty, and Get-PSConfEUSchedule returns
+    nothing and writes a warning.
+
+    StartsAt and EndsAt are the times as Sessionize publishes them. They are
+    not converted to the time zone of your computer.
+
+    FILTERING
+    The Title, Speaker, Room and Name parameters accept wildcards and need the
+    whole value to match, so use -Speaker '*Smith*' for a part of a name. The
+    Search parameter finds plain text anywhere in the title, description,
+    speakers, room and categories.
+
+    TAB COMPLETION
+    Speaker names, room names, session titles and schedule dates complete with
+    Tab, from any part of the value. The first completion asks Sessionize for
+    the data, and later ones use the cache.
+
+    CACHING
+    All commands use one request to Sessionize, and its result is kept in
+    memory for 5 minutes. Use -NoCache to request the data again now, change
+    the time with -CacheDurationMinutes, or run Clear-PSConfEUCache.
+
+    OTHER EVENTS
+    The commands use PSConfEU 2027 by default. Use -EventId with the ID of the
+    Sessionize API endpoint of another event to read that one.
+
+EXAMPLES
+    PS C:\> Get-PSConfEUSession -Search Pester
+
+    Gets the sessions that mention Pester.
+
+    PS C:\> Get-PSConfEUSession | Where-Object Technologies -contains 'Azure'
+
+    Gets the sessions in the Azure technology category.
+
+    PS C:\> Get-PSConfEUSpeaker -Name '*Smith*' | Get-PSConfEUSession
+
+    Gets the sessions of the speakers whose names contain Smith.
+
+    PS C:\> Get-PSConfEUSchedule -Date 2027-06-08 | Format-Table StartTime, Room, Title
+
+    Shows the schedule of one day.
+
+    PS C:\> Get-PSConfEUSchedule -Output Excel -Show
+
+    Saves the schedule as an Excel workbook and opens it. This needs the
+    ImportExcel module.
+
+NOTE
+    Thank you to all those who contributed to this module by writing code,
+    sharing opinions and providing feedback.
+
+TROUBLESHOOTING NOTE
+    Report problems and look for new releases in the GitHub repository:
+    https://github.com/psconfeu/PSConfEU
+
+SEE ALSO
+    https://github.com/psconfeu/PSConfEU
+    https://psconf.eu
+    https://sessionize.com
+
+KEYWORDS
+    PSConfEU, Sessionize, Agenda, Schedule, Sessions, Speakers

@@ -4,32 +4,44 @@ function Get-PSConfEURoom {
         Gets PSConfEU rooms.
 
     .DESCRIPTION
-        Returns room records from the Sessionize 2027 event API.
+        Gets the rooms of PSConfEU from Sessionize as objects, in the order the organisers
+        gave them. Rooms are only available once the schedule has been built in Sessionize.
 
     .PARAMETER Name
-        Wildcard filter applied to room names.
+        Gets the rooms with these names. Wildcards are supported.
 
     .PARAMETER EventId
-        Sessionize event identifier. Defaults to PSConfEU 2027.
+        The Sessionize event ID. Defaults to PSConfEU 2027.
+
+    .PARAMETER CacheDurationMinutes
+        How long data from Sessionize is reused before it is requested again. Defaults to 5.
+
+    .PARAMETER NoCache
+        Requests fresh data from Sessionize now, and replaces what is in the cache.
 
     .EXAMPLE
         Get-PSConfEURoom
 
-        Lists all PSConfEU conference rooms.
+        Gets every room.
 
     .EXAMPLE
         Get-PSConfEURoom -Name '*Main*'
 
-        Finds rooms whose names contain Main.
+        Gets the rooms whose names contain Main.
+
+    .OUTPUTS
+        PSConfEU.Room
     #>
     [CmdletBinding()]
+    [OutputType('PSConfEU.Room')]
     param (
-        [Parameter()]
-        [string] $Name,
+        [Parameter(Position = 0)]
+        [SupportsWildcards()]
+        [string[]] $Name,
 
         [Parameter()]
         [ValidateNotNullOrEmpty()]
-        [string] $EventId = '9d68ehft',
+        [string] $EventId = $script:PSConfEUDefaultEventId,
 
         [Parameter()]
         [ValidateRange(0, 1440)]
@@ -39,12 +51,25 @@ function Get-PSConfEURoom {
         [switch] $NoCache
     )
 
-    $data = Get-PSConfEUData -EventId $EventId -Resource Rooms `
-        -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache
-    foreach ($room in @($data)) {
-        $roomName = Get-PSConfEUProperty -InputObject $room -Name 'name'
-        if (-not $Name -or $roomName -like $Name) {
-            $room
+    $patterns = foreach ($filter in $Name) {
+        if ($filter) {
+            [System.Management.Automation.WildcardPattern]::new($filter, [System.Management.Automation.WildcardOptions]::IgnoreCase)
         }
     }
+
+    $entry = Get-PSConfEUData -EventId $EventId -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache
+
+    $rooms = foreach ($room in $entry.Data.rooms) {
+        if ($patterns -and -not ($patterns | Where-Object { $_.IsMatch([string] $room.name) })) {
+            continue
+        }
+        [pscustomobject]@{
+            PSTypeName = 'PSConfEU.Room'
+            Id         = $room.id
+            Name       = $room.name
+            Sort       = $room.sort
+        }
+    }
+
+    $rooms | Sort-Object -Property Sort, Name
 }

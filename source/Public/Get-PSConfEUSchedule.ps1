@@ -1,87 +1,100 @@
-
 function Get-PSConfEUSchedule {
     <#
     .SYNOPSIS
-        Gets the PSConfEU 2027 schedule.
+        Gets the PSConfEU schedule, or exports it to a file.
 
     .DESCRIPTION
-        Returns normalized Sessionize sessions as pipeline objects by default. Filter
-        sessions by title, speaker, room, date, or free-text search, or export the
-        schedule as JSON, CSV, HTML, or Excel.
+        Gets the sessions that have a time on the PSConfEU schedule, in running order. By
+        default they are returned as objects. They can also be returned as JSON, or saved as
+        a CSV, HTML or Excel file.
 
-    .PARAMETER EventId
-        Sessionize event identifier. Defaults to the PSConfEU 2027 event.
+        Sessions without a time are not part of the schedule. Use Get-PSConfEUSession to see
+        every session, including those.
 
     .PARAMETER Title
-        Wildcard filter applied to session titles.
+        Gets sessions with this title. Wildcards are supported.
 
     .PARAMETER Speaker
-        Wildcard filter applied to speaker names.
+        Gets sessions presented by these speakers. Wildcards are supported.
 
     .PARAMETER Room
-        Wildcard filter applied to room names.
+        Gets sessions in this room. Wildcards are supported.
 
     .PARAMETER Date
-        Filter sessions to the specified event date.
+        Gets sessions that start on this day.
 
     .PARAMETER Search
-        Wildcard search across session title, speaker names, and room.
+        Gets sessions with this text anywhere in the title, description, speakers, room or
+        categories. If you use wildcards the whole value has to match the pattern.
 
     .PARAMETER Output
-        Return objects or raw Sessionize data, or write JSON, CSV, HTML, or Excel.
+        What to return. Object returns session objects and is the default. Raw returns the
+        data exactly as Sessionize sent it, without filtering. Json returns a JSON string.
+        Csv, Html and Excel save a file and return it. Excel needs the ImportExcel module.
 
     .PARAMETER FileDirectory
-        Directory to save an export. Defaults to the system temporary directory.
+        The directory to save a CSV, HTML or Excel file in. It is created if it does not
+        exist. Defaults to the temporary directory of the current user.
 
     .PARAMETER Show
-        Open the exported file after it has been created.
+        Opens the CSV, HTML or Excel file once it has been saved.
+
+    .PARAMETER EventId
+        The Sessionize event ID. Defaults to PSConfEU 2027.
 
     .PARAMETER CacheDurationMinutes
-        How long to reuse Sessionize data. Set to zero or use NoCache to bypass cache.
+        How long data from Sessionize is reused before it is requested again. Defaults to 5.
+
+    .PARAMETER NoCache
+        Requests fresh data from Sessionize now, and replaces what is in the cache.
 
     .EXAMPLE
         Get-PSConfEUSchedule
 
-        Returns normalized sessions suitable for filtering, formatting, and pipelines.
+        Gets the whole schedule in running order.
 
     .EXAMPLE
-        Get-PSConfEUSchedule -Speaker '*Smith*' | Sort-Object StartsAt | Format-Table Day, StartTime, Room, Title
+        Get-PSConfEUSchedule -Speaker '*Smith*' | Format-Table Day, StartTime, Room, Title
 
-        Finds sessions by speaker and displays them in chronological order.
+        Shows when and where every speaker whose name contains Smith is presenting.
 
     .EXAMPLE
-        Get-PSConfEUSchedule -Date '2027-06-08' -Output Csv -FileDirectory ./agenda
+        Get-PSConfEUSchedule -Date 2027-06-08 -Output Csv -FileDirectory ./agenda
 
-        Exports the selected conference day to CSV.
+        Saves the schedule of one day as a CSV file in the agenda directory.
 
     .EXAMPLE
         Get-PSConfEUSchedule -Output Excel -Show
 
-        Exports the schedule to an Excel workbook when ImportExcel is installed.
+        Saves the schedule as an Excel workbook and opens it.
 
-    .NOTES
-        Author: PSConfEU community
+    .OUTPUTS
+        PSConfEU.Session
+        System.String
+        System.IO.FileInfo
     #>
-    [CmdletBinding()]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'The array holds PSConfEU.Session objects, which is declared. The rule cannot see custom type names.')]
+    [CmdletBinding(PositionalBinding = $false)]
+    [OutputType('PSConfEU.Session', [string], [System.IO.FileInfo])]
     param (
         [Parameter()]
-        [ValidateNotNullOrEmpty()]
-        [string] $EventId = '9d68ehft',
-
-        [Parameter()]
+        [SupportsWildcards()]
         [string] $Title,
 
         [Parameter()]
-        [string] $Speaker,
+        [SupportsWildcards()]
+        [string[]] $Speaker,
 
         [Parameter()]
+        [SupportsWildcards()]
         [string] $Room,
 
         [Parameter()]
-        [string] $Date,
+        [datetime] $Date,
 
         [Parameter()]
         [Alias('Filter')]
+        [SupportsWildcards()]
         [string] $Search,
 
         [Parameter()]
@@ -90,10 +103,15 @@ function Get-PSConfEUSchedule {
 
         [Parameter()]
         [Alias('OutputDirectory')]
+        [ValidateNotNullOrEmpty()]
         [string] $FileDirectory = [System.IO.Path]::GetTempPath(),
 
         [Parameter()]
         [switch] $Show,
+
+        [Parameter()]
+        [ValidateNotNullOrEmpty()]
+        [string] $EventId = $script:PSConfEUDefaultEventId,
 
         [Parameter()]
         [ValidateRange(0, 1440)]
@@ -103,64 +121,83 @@ function Get-PSConfEUSchedule {
         [switch] $NoCache
     )
 
-    $data = Get-PSConfEUData -EventId $EventId -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache
     if ($Output -eq 'Raw') {
-        return $data
+        return (Get-PSConfEUData -EventId $EventId -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache).Data
     }
 
-    $sessions = @(ConvertTo-PSConfEUSession -Data $data)
-    if ($Title) {
-        $sessions = @($sessions | Where-Object { $_.Title -like $Title })
-    }
-    if ($Speaker) {
-        $sessions = @($sessions | Where-Object { $_.SpeakerNames -like $Speaker })
-    }
-    if ($Room) {
-        $sessions = @($sessions | Where-Object { $_.Room -like $Room })
-    }
-    if ($Date) {
-        $sessions = @($sessions | Where-Object { $_.Date -eq $Date })
-    }
-    if ($Search) {
-        $sessions = @($sessions | Where-Object {
-            $_.Title -like $Search -or $_.SpeakerNames -like $Search -or $_.Room -like $Search
-        })
+    if ($Output -eq 'Excel' -and -not (Get-Command -Name Export-Excel -ErrorAction Ignore)) {
+        $exception = [System.Management.Automation.CommandNotFoundException]::new(
+            'Excel output needs the ImportExcel module. Install it with: Install-Module ImportExcel'
+        )
+        $PSCmdlet.ThrowTerminatingError(
+            [System.Management.Automation.ErrorRecord]::new(
+                $exception, 'PSConfEU.ImportExcelMissing', [System.Management.Automation.ErrorCategory]::NotInstalled, 'ImportExcel'
+            )
+        )
     }
 
-    $sessions = @($sessions | Sort-Object StartsAt, Room, Title)
+    $sessionParameters = @{}
+    foreach ($name in 'Title', 'Speaker', 'Room', 'Date', 'Search', 'EventId', 'CacheDurationMinutes', 'NoCache') {
+        if ($PSBoundParameters.ContainsKey($name)) {
+            $sessionParameters[$name] = $PSBoundParameters[$name]
+        }
+    }
+    $matching = @(Get-PSConfEUSession @sessionParameters)
+    $sessions = @($matching | Where-Object { $null -ne $_.StartsAt })
+
+    if ($matching.Count -gt 0 -and $sessions.Count -eq 0) {
+        Write-Warning ("None of the $($matching.Count) matching sessions has a time yet, so the schedule is empty. " +
+            'Use Get-PSConfEUSession to see sessions that have not been scheduled.')
+    }
+
     if ($Output -eq 'Object') {
-        return $sessions
+        $sessions
+        return
     }
     if ($Output -eq 'Json') {
-        return ($sessions | ConvertTo-Json -Depth 100)
+        # -InputObject keeps the result a JSON array when there is only one session.
+        return ConvertTo-Json -InputObject @($sessions | ConvertTo-PSConfEUExportRow -KeepArrays) -Depth 5
     }
 
+    $rows = @($sessions | ConvertTo-PSConfEUExportRow)
     if (-not (Test-Path -LiteralPath $FileDirectory -PathType Container)) {
         $null = New-Item -Path $FileDirectory -ItemType Directory -Force -ErrorAction Stop
     }
-    $timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    $extension = switch ($Output) {
-        'Csv' { 'csv' }
-        'Html' { 'html' }
-        'Excel' { 'xlsx' }
-        default { throw "Unsupported output format '$Output'." }
-    }
-    $filePath = Join-Path -Path $FileDirectory -ChildPath "PSConfEU-Schedule-$timestamp.$extension"
+    $extension = @{ Csv = 'csv'; Html = 'html'; Excel = 'xlsx' }[$Output]
+    $fileName = 'PSConfEU-Schedule-{0:yyyyMMdd-HHmmss}.{1}' -f (Get-Date), $extension
+    $filePath = Join-Path -Path (Convert-Path -LiteralPath $FileDirectory) -ChildPath $fileName
 
     switch ($Output) {
         'Csv' {
-            $sessions | Export-Csv -LiteralPath $filePath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+            $csvParameters = @{
+                LiteralPath = $filePath
+                Encoding    = 'UTF8'
+                ErrorAction = 'Stop'
+            }
+            if ($PSVersionTable.PSVersion.Major -lt 6) {
+                # Only Windows PowerShell writes the type header by default.
+                $csvParameters['NoTypeInformation'] = $true
+            }
+            $rows | Export-Csv @csvParameters
         }
         'Html' {
-            $sessions | ConvertTo-Html -Title 'PSConfEU 2027 Schedule' |
-                Set-Content -LiteralPath $filePath -Encoding UTF8 -ErrorAction Stop
+            $htmlParameters = @{
+                Title    = 'PSConfEU Schedule'
+                Property = 'Day', 'Date', 'StartTime', 'EndTime', 'Room', 'Title', 'SpeakerNames'
+                Head     = '<meta charset="utf-8"><style>body{font-family:Segoe UI,Arial,sans-serif}table{border-collapse:collapse}th,td{border:1px solid #ccc;padding:4px 8px;text-align:left}th{background:#012456;color:#fff}</style>'
+            }
+            $rows | ConvertTo-Html @htmlParameters | Set-Content -LiteralPath $filePath -Encoding UTF8 -ErrorAction Stop
         }
         'Excel' {
-            if (-not (Get-Module -ListAvailable -Name ImportExcel)) {
-                throw 'Excel export requires the optional ImportExcel module. Install it with: Install-Module ImportExcel'
+            $excelParameters = @{
+                Path          = $filePath
+                WorksheetName = 'Schedule'
+                TableName     = 'Schedule'
+                AutoSize      = $true
+                FreezeTopRow  = $true
+                ErrorAction   = 'Stop'
             }
-            Import-Module ImportExcel -ErrorAction Stop
-            $sessions | Export-Excel -Path $filePath -WorksheetName 'Schedule' -AutoSize -FreezeTopRow -BoldTopRow -ErrorAction Stop
+            $rows | Export-Excel @excelParameters
         }
     }
 

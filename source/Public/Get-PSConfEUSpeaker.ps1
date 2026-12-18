@@ -4,32 +4,57 @@ function Get-PSConfEUSpeaker {
         Gets PSConfEU speakers.
 
     .DESCRIPTION
-        Returns speaker records from the Sessionize 2027 event API.
+        Gets the speakers of PSConfEU from Sessionize as objects, sorted by name, with the
+        titles of their sessions.
+
+        The questions that the organisers asked speakers in Sessionize are added as
+        properties named after the question.
 
     .PARAMETER Name
-        Wildcard filter applied to speaker names.
+        Gets the speakers with these names. Wildcards are supported. Sessions from
+        Get-PSConfEUSession can be piped to this parameter to get their speakers.
 
     .PARAMETER EventId
-        Sessionize event identifier. Defaults to PSConfEU 2027.
+        The Sessionize event ID. Defaults to PSConfEU 2027.
+
+    .PARAMETER CacheDurationMinutes
+        How long data from Sessionize is reused before it is requested again. Defaults to 5.
+
+    .PARAMETER NoCache
+        Requests fresh data from Sessionize now, and replaces what is in the cache.
 
     .EXAMPLE
-        Get-PSConfEUSpeaker -Name '*Smith*'
+        Get-PSConfEUSpeaker
 
-        Finds speaker records by name.
+        Gets every speaker.
 
     .EXAMPLE
-        Get-PSConfEUSpeaker | Select-Object FullName, TagLine, Bio
+        Get-PSConfEUSpeaker -Name '*Smith*' | Format-List FullName, TagLine, Bio, Sessions
 
-        Displays speaker names, taglines, and biographies.
+        Shows the details of every speaker whose name contains Smith.
+
+    .EXAMPLE
+        Get-PSConfEUSession -Search Pester | Get-PSConfEUSpeaker
+
+        Gets the speakers of the sessions that mention Pester.
+
+    .INPUTS
+        PSConfEU.Session
+
+    .OUTPUTS
+        PSConfEU.Speaker
     #>
     [CmdletBinding()]
+    [OutputType('PSConfEU.Speaker')]
     param (
-        [Parameter()]
-        [string] $Name,
+        [Parameter(Position = 0, ValueFromPipelineByPropertyName)]
+        [Alias('Speakers')]
+        [SupportsWildcards()]
+        [string[]] $Name,
 
         [Parameter()]
         [ValidateNotNullOrEmpty()]
-        [string] $EventId = '9d68ehft',
+        [string] $EventId = $script:PSConfEUDefaultEventId,
 
         [Parameter()]
         [ValidateRange(0, 1440)]
@@ -39,18 +64,46 @@ function Get-PSConfEUSpeaker {
         [switch] $NoCache
     )
 
-    $data = Get-PSConfEUData -EventId $EventId -Resource Speakers `
-        -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache
-    foreach ($speaker in @($data)) {
-        $fullName = Get-PSConfEUProperty -InputObject $speaker -Name 'fullName'
-        if (-not $fullName) {
-            $fullName = '{0} {1}' -f (Get-PSConfEUProperty -InputObject $speaker -Name 'firstName'),
-            (Get-PSConfEUProperty -InputObject $speaker -Name 'lastName')
-            $fullName = $fullName.Trim()
+    begin {
+        $nameFilters = [System.Collections.Generic.List[string]]::new()
+    }
+
+    process {
+        foreach ($filter in $Name) {
+            if ($filter) {
+                $nameFilters.Add($filter)
+            }
         }
-        if (-not $Name -or $fullName -like $Name) {
-            $speaker | Add-Member -NotePropertyName FullName -NotePropertyValue $fullName -Force
-            $speaker
+    }
+
+    end {
+        if ($MyInvocation.ExpectingInput -and $nameFilters.Count -eq 0) {
+            # Nothing came down the pipeline, so there is nothing to look for.
+            return
+        }
+
+        $patterns = foreach ($filter in $nameFilters) {
+            [System.Management.Automation.WildcardPattern]::new($filter, [System.Management.Automation.WildcardOptions]::IgnoreCase)
+        }
+
+        $entry = Get-PSConfEUData -EventId $EventId -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache
+        if ($null -eq $entry.Speakers) {
+            # Converted and sorted once for each request to Sessionize.
+            $entry.Speakers = @(ConvertTo-PSConfEUSpeaker -Data $entry.Data | Sort-Object -Property FullName)
+        }
+
+        foreach ($speaker in $entry.Speakers) {
+            if (-not $patterns) {
+                # A copy, so that changing an object in the pipeline does not change the cache.
+                $speaker.PSObject.Copy()
+                continue
+            }
+            foreach ($pattern in $patterns) {
+                if ($pattern.IsMatch($speaker.FullName)) {
+                    $speaker.PSObject.Copy()
+                    break
+                }
+            }
         }
     }
 }

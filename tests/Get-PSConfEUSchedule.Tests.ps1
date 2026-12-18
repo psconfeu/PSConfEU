@@ -1,95 +1,490 @@
 BeforeAll {
-    Import-Module (Join-Path $PSScriptRoot '../source/PSConfEU.psd1') -Force
+    # The Sampler build puts the built module on PSModulePath, and that is the copy code
+    # coverage is measured on. Without a build, fall back to the source directory.
+    $repositoryRoot = Split-Path -Path $PSScriptRoot -Parent
+    $builtModule = Get-ChildItem -Path (Join-Path $repositoryRoot 'output') -Filter 'PSConfEU.psd1' -Recurse -ErrorAction SilentlyContinue |
+        Where-Object { $_.FullName -notmatch 'RequiredModules' } |
+        Sort-Object LastWriteTime -Descending |
+        Select-Object -First 1
+    $manifest = if ($builtModule) { $builtModule.FullName } else { Join-Path $repositoryRoot 'source/PSConfEU.psd1' }
+    Get-Module -Name PSConfEU | Remove-Module -Force
+    Import-Module $manifest -Force
+
+    # The same shape as https://sessionize.com/api/v2/<event>/view/All. It goes through
+    # ConvertFrom-Json exactly as Invoke-RestMethod would do it, because PowerShell 7 turns
+    # the timestamps into DateTime values and Windows PowerShell leaves them as strings.
+    $script:SessionizeJson = @'
+{
+  "sessions": [
+    {
+      "id": "1002", "title": "Pester for the win", "description": "Testing all the things",
+      "startsAt": "2027-06-08T11:00:00", "endsAt": "2027-06-08T11:45:00",
+      "isServiceSession": false, "isPlenumSession": false,
+      "speakers": ["speaker-2"], "categoryItems": [11, 21, 22],
+      "questionAnswers": [{ "questionId": 1, "answerValue": "Test it" }],
+      "roomId": 12, "liveUrl": null, "recordingUrl": null, "status": "Accepted"
+    },
+    {
+      "id": "1001", "title": "PowerShell at scale", "description": "A practical session",
+      "startsAt": "2027-06-08T09:00:00", "endsAt": "2027-06-08T09:45:00",
+      "isServiceSession": false, "isPlenumSession": false,
+      "speakers": ["speaker-1", "speaker-2"], "categoryItems": [10, 20],
+      "questionAnswers": [],
+      "roomId": 12, "liveUrl": null, "recordingUrl": null, "status": "Accepted"
+    },
+    {
+      "id": "a1b2", "title": "Lunch", "description": null,
+      "startsAt": "2027-06-09T12:00:00", "endsAt": "2027-06-09T13:00:00",
+      "isServiceSession": true, "isPlenumSession": true,
+      "speakers": [], "categoryItems": [], "questionAnswers": [],
+      "roomId": 13, "liveUrl": null, "recordingUrl": null, "status": null
+    },
+    {
+      "id": "1003", "title": "Not on the schedule yet", "description": "Waiting for a slot",
+      "startsAt": null, "endsAt": null,
+      "isServiceSession": false, "isPlenumSession": false,
+      "speakers": ["speaker-1"], "categoryItems": [10],
+      "questionAnswers": [],
+      "roomId": null, "liveUrl": null, "recordingUrl": null, "status": "Nominated"
+    }
+  ],
+  "speakers": [
+    {
+      "id": "speaker-2", "firstName": "Grace", "lastName": "Hopper", "fullName": "Grace Hopper",
+      "bio": "Compiler pioneer", "tagLine": "Rear admiral", "profilePicture": null, "isTopSpeaker": true,
+      "links": [{ "title": "Blog", "url": "https://example.org", "linkType": "Blog" }],
+      "sessions": [1001, 1002], "categoryItems": [],
+      "questionAnswers": [{ "questionId": 2, "answerValue": "COBOL" }]
+    },
+    {
+      "id": "speaker-1", "firstName": "Ada", "lastName": "Lovelace", "fullName": "Ada Lovelace",
+      "bio": "First programmer", "tagLine": "Analyst", "profilePicture": null, "isTopSpeaker": false,
+      "links": [], "sessions": [1001, 1003], "categoryItems": [], "questionAnswers": []
+    }
+  ],
+  "questions": [
+    { "id": 1, "question": "One Liner", "questionType": "Short_Text", "sort": 1 },
+    { "id": 2, "question": "PowerShell Modules you published", "questionType": "Long_Text", "sort": 2 }
+  ],
+  "categories": [
+    { "id": 1, "title": "Session format", "type": "session", "sort": 1,
+      "items": [{ "id": 10, "name": "45min Classic Session", "sort": 1 }, { "id": 11, "name": "90min Deep Dive", "sort": 2 }] },
+    { "id": 2, "title": "Technologies", "type": "session", "sort": 2,
+      "items": [{ "id": 20, "name": "Azure", "sort": 1 }, { "id": 21, "name": "Pester", "sort": 2 }, { "id": 22, "name": "Git/CI", "sort": 3 }] }
+  ],
+  "rooms": [
+    { "id": 13, "name": "Side Room", "sort": 2 },
+    { "id": 12, "name": "Main Hall", "sort": 1 }
+  ]
+}
+'@
+}
+
+Describe 'PSConfEU module' {
+    It 'exports exactly the documented commands' {
+        (Get-Command -Module PSConfEU).Name | Sort-Object | Should -Be @(
+            'Clear-PSConfEUCache', 'Get-PSConfEURoom', 'Get-PSConfEUSchedule', 'Get-PSConfEUSession', 'Get-PSConfEUSpeaker'
+        )
+    }
+
+    It 'has a valid manifest that supports Windows PowerShell and PowerShell' {
+        $module = Get-Module -Name PSConfEU
+        $manifest = Test-ModuleManifest -Path (Join-Path $module.ModuleBase 'PSConfEU.psd1')
+        $manifest.CompatiblePSEditions | Should -Contain 'Desktop'
+        $manifest.CompatiblePSEditions | Should -Contain 'Core'
+    }
 }
 
 Describe 'PSConfEU Sessionize commands' {
     BeforeEach {
         Clear-PSConfEUCache
-        $script:SessionizeFixture = [pscustomobject]@{
-            rooms = @(
-                [pscustomobject]@{ id = 12; name = 'Main Hall' }
-            )
-            speakers = @(
-                [pscustomobject]@{ id = 'speaker-1'; fullName = 'Ada Lovelace' }
-            )
-            sessions = @(
-                [pscustomobject]@{
-                    id = 'session-1'
-                    title = 'PowerShell at scale'
-                    description = 'A practical session'
-                    startsAt = '2027-06-08T09:00:00+02:00'
-                    endsAt = '2027-06-08T09:45:00+02:00'
-                    roomId = 12
-                    speakers = @('speaker-1')
-                }
-            )
+        Mock -ModuleName PSConfEU Invoke-RestMethod { $script:SessionizeJson | ConvertFrom-Json }
+    }
+
+    Context 'Get-PSConfEUSession' {
+        It 'returns every session, scheduled first in running order and then unscheduled' {
+            $result = Get-PSConfEUSession
+
+            $result.Title | Should -Be 'PowerShell at scale', 'Pester for the win', 'Lunch', 'Not on the schedule yet'
+            $result[0].PSObject.TypeNames | Should -Contain 'PSConfEU.Session'
         }
-        Mock -ModuleName PSConfEU Invoke-RestMethod {
-            if ($Uri -match '/Speakers$') {
-                return $script:SessionizeFixture.speakers
+
+        It 'resolves room, speaker, category and question IDs to names' {
+            $result = Get-PSConfEUSession -Title 'Pester for the win'
+
+            $result.Room | Should -Be 'Main Hall'
+            $result.Speakers | Should -Be 'Grace Hopper'
+            $result.SessionFormat | Should -Be '90min Deep Dive'
+            $result.Technologies | Should -Be 'Pester', 'Git/CI'
+            $result.OneLiner | Should -Be 'Test it'
+            $result.Status | Should -Be 'Accepted'
+        }
+
+        It 'gives every session the same properties' {
+            $result = Get-PSConfEUSession
+            $expected = $result[0].PSObject.Properties.Name -join ','
+
+            $result | ForEach-Object { $_.PSObject.Properties.Name -join ',' | Should -Be $expected }
+            $lunch = $result | Where-Object Title -EQ 'Lunch'
+            $lunch.Technologies.GetType() | Should -Be ([string[]])
+            $lunch.Technologies | Should -HaveCount 0
+            $single = $result | Where-Object Title -EQ 'Not on the schedule yet'
+            $single.SessionFormat.GetType() | Should -Be ([string[]])
+        }
+
+        It 'reads timestamps as day <Day> of June whatever the culture is (<Culture>)' -ForEach @(
+            @{ Culture = 'en-GB'; Day = 8 }
+            @{ Culture = 'en-US'; Day = 8 }
+            @{ Culture = 'de-DE'; Day = 8 }
+        ) {
+            $previous = [cultureinfo]::CurrentCulture
+            try {
+                [cultureinfo]::CurrentCulture = [cultureinfo]::GetCultureInfo($Culture)
+                $result = Get-PSConfEUSession -Title 'PowerShell at scale' -NoCache
             }
-            if ($Uri -match '/Rooms$') {
-                return $script:SessionizeFixture.rooms
+            finally {
+                [cultureinfo]::CurrentCulture = $previous
             }
-            $script:SessionizeFixture
+
+            $result.StartsAt | Should -BeOfType ([datetime])
+            $result.StartsAt | Should -Be ([datetime]::new(2027, 6, $Day, 9, 0, 0))
+            $result.Date | Should -Be '2027-06-08'
+            $result.Day | Should -Be 'Tuesday'
+            $result.StartTime | Should -Be '09:00'
+            $result.EndTime | Should -Be '09:45'
+            $result.Duration | Should -Be ([timespan]::FromMinutes(45))
+        }
+
+        It 'reads timestamps that are still ISO 8601 strings, as Windows PowerShell receives them' {
+            InModuleScope PSConfEU {
+                ConvertTo-PSConfEUDateTime -Value '2027-06-08T09:00:00' | Should -Be ([datetime]::new(2027, 6, 8, 9, 0, 0))
+                ConvertTo-PSConfEUDateTime -Value $null | Should -BeNullOrEmpty
+                ConvertTo-PSConfEUDateTime -Value '' | Should -BeNullOrEmpty
+            }
+        }
+
+        It 'leaves the schedule properties of an unscheduled session empty' {
+            $result = Get-PSConfEUSession -Title 'Not on the schedule yet'
+
+            $result | Should -HaveCount 1
+            $result.StartsAt | Should -BeNullOrEmpty
+            $result.Day | Should -BeNullOrEmpty
+            $result.Room | Should -BeNullOrEmpty
+        }
+
+        It 'filters by title with wildcards, ignoring case' {
+            (Get-PSConfEUSession -Title '*powershell*').Title | Should -Be 'PowerShell at scale'
+        }
+
+        It 'matches a speaker by exact name on a session with several speakers' {
+            (Get-PSConfEUSession -Speaker 'Ada Lovelace').Title | Should -Be 'PowerShell at scale', 'Not on the schedule yet'
+        }
+
+        It 'accepts several speakers without returning a shared session twice' {
+            $result = Get-PSConfEUSession -Speaker 'Ada*', 'Grace*'
+
+            $result | Should -HaveCount 3
+        }
+
+        It 'filters by room and by date together' {
+            (Get-PSConfEUSession -Room 'Main*' -Date '2027-06-08').Title | Should -Be 'PowerShell at scale', 'Pester for the win'
+            Get-PSConfEUSession -Room 'Main*' -Date '2027-06-09' | Should -BeNullOrEmpty
+        }
+
+        It 'accepts a DateTime for the date and ignores its time' {
+            (Get-PSConfEUSession -Date ([datetime]::new(2027, 6, 9, 17, 30, 0))).Title | Should -Be 'Lunch'
+        }
+
+        It 'searches for plain text anywhere in <Field>' -ForEach @(
+            @{ Field = 'the title'; Text = 'scale'; Expected = 'PowerShell at scale' }
+            @{ Field = 'the description'; Text = 'all the things'; Expected = 'Pester for the win' }
+            @{ Field = 'the room'; Text = 'side'; Expected = 'Lunch' }
+            @{ Field = 'a category'; Text = 'azure'; Expected = 'PowerShell at scale' }
+        ) {
+            (Get-PSConfEUSession -Search $Text).Title | Should -Be $Expected
+        }
+
+        It 'searches with a wildcard pattern as given' {
+            (Get-PSConfEUSession -Search 'Grace*').Title | Should -Be 'PowerShell at scale', 'Pester for the win'
+            Get-PSConfEUSession -Search 'Hopper' | Should -HaveCount 2
+            Get-PSConfEUSession -Search 'Hopper?' | Should -BeNullOrEmpty
+        }
+
+        It 'gets the sessions of speakers from the pipeline' {
+            (Get-PSConfEUSpeaker -Name 'Grace Hopper' | Get-PSConfEUSession).Title |
+                Should -Be 'PowerShell at scale', 'Pester for the win'
+        }
+
+        It 'returns nothing when the pipeline is empty' {
+            Get-PSConfEUSpeaker -Name 'Nobody' | Get-PSConfEUSession | Should -BeNullOrEmpty
         }
     }
 
-    It 'normalizes sessions, room names, and speaker IDs' {
-        $result = Get-PSConfEUSchedule
+    Context 'Get-PSConfEUSchedule' {
+        It 'returns only the sessions that have a time' {
+            $result = Get-PSConfEUSchedule
 
-        $result | Should -HaveCount 1
-        $result[0].Title | Should -Be 'PowerShell at scale'
-        $result[0].Room | Should -Be 'Main Hall'
-        $result[0].SpeakerNames | Should -Be 'Ada Lovelace'
-        $result[0].Date | Should -Be '2027-06-08'
-        $result[0].StartsAt | Should -BeOfType ([datetimeoffset])
-    }
+            $result.Title | Should -Be 'PowerShell at scale', 'Pester for the win', 'Lunch'
+        }
 
-    It 'filters sessions by speaker and room' {
-        $result = Get-PSConfEUSession -Speaker '*Lovelace*' -Room 'Main*'
+        It 'passes the filters on' {
+            (Get-PSConfEUSchedule -Speaker '*Lovelace*' -Room 'Main*' -Date 2027-06-08 -Search scale).Title |
+                Should -Be 'PowerShell at scale'
+        }
 
-        $result | Should -HaveCount 1
-    }
+        It 'warns when sessions match but none has a time yet' {
+            $result = Get-PSConfEUSchedule -Title 'Not on the schedule yet' -WarningVariable warnings -WarningAction SilentlyContinue
 
-    It 'requests the 2027 event and caches the response' {
-        Get-PSConfEUSchedule | Out-Null
-        Get-PSConfEUSchedule | Out-Null
+            $result | Should -BeNullOrEmpty
+            $warnings | Should -HaveCount 1
+            $warnings[0] | Should -BeLike '*Get-PSConfEUSession*'
+        }
 
-        Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 1 -ParameterFilter {
-            $Uri -eq 'https://sessionize.com/api/v2/9d68ehft/view/All'
+        It 'does not warn when nothing matches at all' {
+            $null = Get-PSConfEUSchedule -Title 'No such session' -WarningVariable warnings -WarningAction SilentlyContinue
+
+            $warnings | Should -BeNullOrEmpty
+        }
+
+        It 'passes raw Sessionize data through' {
+            $result = Get-PSConfEUSchedule -Output Raw
+
+            $result.sessions | Should -HaveCount 4
+            $result.sessions[0].id | Should -Be '1002'
+        }
+
+        It 'returns JSON as an array with ISO 8601 dates, even for one session' {
+            $json = Get-PSConfEUSchedule -Title '*scale*' -Output Json
+
+            $json | Should -BeOfType ([string])
+            $json.TrimStart() | Should -Match '^\['
+            $json | Should -Match '"StartsAt":\s*"2027-06-08T09:00:00"'
+            $json | Should -Match '"Speakers":\s*\['
+        }
+
+        It 'exports to CSV with readable multi-value columns and returns the file' {
+            $directory = Join-Path $TestDrive 'schedule'
+            $result = Get-PSConfEUSchedule -Output Csv -FileDirectory $directory -WarningVariable warnings
+
+            $warnings | Should -BeNullOrEmpty
+            $result | Should -BeOfType ([System.IO.FileInfo])
+            $result.Extension | Should -Be '.csv'
+            Get-Content -LiteralPath $result.FullName -Raw | Should -Not -Match 'System\.(Object|String)\[\]'
+            $rows = Import-Csv -LiteralPath $result.FullName
+            $rows | Should -HaveCount 3
+            $rows[0].Title | Should -Be 'PowerShell at scale'
+            $rows[0].SpeakerNames | Should -Be 'Ada Lovelace, Grace Hopper'
+            $rows[0].StartsAt | Should -Be '2027-06-08T09:00:00'
+            $rows[1].Technologies | Should -Be 'Pester, Git/CI'
+        }
+
+        It 'exports to HTML' {
+            $result = Get-PSConfEUSchedule -Output Html -FileDirectory $TestDrive
+
+            $result.Extension | Should -Be '.html'
+            $html = Get-Content -LiteralPath $result.FullName -Raw
+            $html | Should -Match 'PowerShell at scale'
+            $html | Should -Match 'Ada Lovelace, Grace Hopper'
+        }
+
+        It 'exports to Excel when ImportExcel can be loaded' -Skip:(-not (Get-Command -Name Export-Excel -ErrorAction Ignore)) {
+            $result = Get-PSConfEUSchedule -Output Excel -FileDirectory $TestDrive
+
+            $result.Extension | Should -Be '.xlsx'
+            $rows = Import-Excel -Path $result.FullName -WorksheetName Schedule
+            $rows | Should -HaveCount 3
+            $rows[0].Title | Should -Be 'PowerShell at scale'
+        }
+
+        It 'explains how to get Excel output when ImportExcel is missing' {
+            Mock -ModuleName PSConfEU Get-Command { } -ParameterFilter { $Name -eq 'Export-Excel' }
+
+            { Get-PSConfEUSchedule -Output Excel -FileDirectory $TestDrive } | Should -Throw '*Install-Module ImportExcel*'
         }
     }
 
-    It 'bypasses the cache when requested' {
-        Get-PSConfEUSchedule -NoCache | Out-Null
-        Get-PSConfEUSchedule -NoCache | Out-Null
+    Context 'Get-PSConfEUSpeaker' {
+        It 'returns speakers sorted by name with their session titles' {
+            $result = Get-PSConfEUSpeaker
 
-        Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 2
+            $result.FullName | Should -Be 'Ada Lovelace', 'Grace Hopper'
+            $result[0].PSObject.TypeNames | Should -Contain 'PSConfEU.Speaker'
+            $result[0].Sessions | Should -Be 'PowerShell at scale', 'Not on the schedule yet'
+            $result[1].Links[0].url | Should -Be 'https://example.org'
+        }
+
+        It 'adds the answers to speaker questions, and not to session questions' {
+            $result = Get-PSConfEUSpeaker
+
+            $result[1].PowerShellModulesYouPublished | Should -Be 'COBOL'
+            $result[0].PSObject.Properties.Name | Should -Contain 'PowerShellModulesYouPublished'
+            $result[0].PSObject.Properties.Name | Should -Not -Contain 'OneLiner'
+        }
+
+        It 'filters by name with wildcards' {
+            (Get-PSConfEUSpeaker -Name '*hopper').FullName | Should -Be 'Grace Hopper'
+        }
+
+        It 'gets the speakers of sessions from the pipeline once each' {
+            (Get-PSConfEUSession -Room 'Main*' | Get-PSConfEUSpeaker).FullName | Should -Be 'Ada Lovelace', 'Grace Hopper'
+        }
     }
 
-    It 'passes raw Sessionize data through' {
-        $result = Get-PSConfEUSchedule -Output Raw
+    Context 'Get-PSConfEURoom' {
+        It 'returns rooms in the order of the organisers' {
+            $result = Get-PSConfEURoom
 
-        $result.sessions[0].id | Should -Be 'session-1'
+            $result.Name | Should -Be 'Main Hall', 'Side Room'
+            $result[0].PSObject.TypeNames | Should -Contain 'PSConfEU.Room'
+        }
+
+        It 'filters by name with wildcards' {
+            (Get-PSConfEURoom -Name 'side*').Name | Should -Be 'Side Room'
+        }
+
+        It 'returns nothing, without an error, before the event has rooms' {
+            Mock -ModuleName PSConfEU Invoke-RestMethod { '{"sessions":[],"speakers":[],"questions":[],"categories":[],"rooms":[]}' | ConvertFrom-Json }
+
+            Get-PSConfEURoom | Should -BeNullOrEmpty
+            Get-PSConfEUSession | Should -BeNullOrEmpty
+            Get-PSConfEUSpeaker | Should -BeNullOrEmpty
+        }
     }
 
-    It 'returns speakers and rooms from their Sessionize resources' {
-        (Get-PSConfEUSpeaker).FullName | Should -Be 'Ada Lovelace'
-        (Get-PSConfEURoom).Name | Should -Be 'Main Hall'
+    Context 'Tab completion' {
+        BeforeAll {
+            function Get-Completion {
+                param ([string] $Line)
+                (TabExpansion2 -inputScript $Line -cursorColumn $Line.Length).CompletionMatches
+            }
+        }
+
+        It 'completes a speaker from any part of the name, quoted' {
+            (Get-Completion 'Get-PSConfEUSession -Speaker hop').CompletionText | Should -Be "'Grace Hopper'"
+            (Get-Completion 'Get-PSConfEUSpeaker -Name Ad').CompletionText | Should -Be "'Ada Lovelace'"
+            (Get-Completion 'Get-PSConfEUSpeaker gr').CompletionText | Should -Be "'Grace Hopper'"
+        }
+
+        It 'continues from an opening quote' {
+            (Get-Completion "Get-PSConfEUSession -Speaker 'Ada").CompletionText | Should -Be "'Ada Lovelace'"
+        }
+
+        It 'lists values that start with the text before values that contain it' {
+            (Get-Completion 'Get-PSConfEUSession -Title P').ListItemText |
+                Should -Be 'Pester for the win', 'PowerShell at scale'
+            (Get-Completion 'Get-PSConfEUSession -Title o').ListItemText |
+                Should -Be 'Not on the schedule yet', 'Pester for the win', 'PowerShell at scale'
+        }
+
+        It 'completes rooms in the order of the organisers' {
+            (Get-Completion 'Get-PSConfEUSession -Room ').CompletionText | Should -Be "'Main Hall'", "'Side Room'"
+            (Get-Completion 'Get-PSConfEURoom -Name si').CompletionText | Should -Be "'Side Room'"
+        }
+
+        It 'completes the days of the schedule' {
+            $result = Get-Completion 'Get-PSConfEUSchedule -Date '
+
+            $result.CompletionText | Should -Be '2027-06-08', '2027-06-09'
+            $result[0].ToolTip | Should -Be 'Tuesday 8 June 2027'
+        }
+
+        It 'offers only scheduled sessions to Get-PSConfEUSchedule' {
+            (Get-Completion 'Get-PSConfEUSession -Title Not').ListItemText | Should -Be 'Not on the schedule yet'
+            (Get-Completion 'Get-PSConfEUSchedule -Title Not').ListItemText | Should -Not -Contain 'Not on the schedule yet'
+        }
+
+        It 'escapes wildcard characters so that the completed title finds its session' {
+            $json = $script:SessionizeJson.Replace('Pester for the win', '`Invoke-Thing` [part 1] isn''t hard?')
+            Mock -ModuleName PSConfEU Invoke-RestMethod { $json | ConvertFrom-Json }
+
+            $completion = Get-Completion 'Get-PSConfEUSession -Title Invoke'
+
+            $completion | Should -HaveCount 1
+            $found = Invoke-Expression "Get-PSConfEUSession -Title $($completion.CompletionText)"
+            $found.Title | Should -Be '`Invoke-Thing` [part 1] isn''t hard?'
+        }
+
+        It 'reads the event that is on the command line' {
+            $null = Get-Completion 'Get-PSConfEUSession -EventId other -Speaker A'
+
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'https://sessionize.com/api/v2/other/view/All'
+            }
+        }
+
+        It 'stays silent when Sessionize cannot be reached' {
+            Mock -ModuleName PSConfEU Invoke-RestMethod { throw 'offline' }
+
+            { Get-Completion 'Get-PSConfEUSession -Speaker A' } | Should -Not -Throw
+            InModuleScope PSConfEU { Get-PSConfEUCompletion -Kind Speaker -WordToComplete 'A' } | Should -BeNullOrEmpty
+        }
     }
 
-    It 'returns filtered normalized sessions as JSON' {
-        $result = Get-PSConfEUSchedule -Title '*scale*' -Output Json | ConvertFrom-Json
+    Context 'Sessionize requests and caching' {
+        It 'makes one request to the All view of the 2027 event for every command' {
+            $null = Get-PSConfEUSchedule
+            $null = Get-PSConfEUSession
+            $null = Get-PSConfEUSpeaker
+            $null = Get-PSConfEURoom
 
-        $result.Title | Should -Be 'PowerShell at scale'
-    }
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 1 -Exactly
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'https://sessionize.com/api/v2/9d68ehft/view/All'
+            }
+        }
 
-    It 'exports to CSV and returns the created file' {
-        $directory = Join-Path $TestDrive 'schedule'
-        $result = Get-PSConfEUSchedule -Output Csv -FileDirectory $directory
+        It 'requests another event when asked to, and caches it separately' {
+            $null = Get-PSConfEUSession
+            $null = Get-PSConfEUSession -EventId 'other'
+            $null = Get-PSConfEUSession -EventId 'other'
 
-        $result.Extension | Should -Be '.csv'
-        (Import-Csv -LiteralPath $result.FullName).Title | Should -Be 'PowerShell at scale'
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 2 -Exactly
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -eq 'https://sessionize.com/api/v2/other/view/All'
+            }
+        }
+
+        It 'requests fresh data with NoCache and with a cache duration of zero' {
+            $null = Get-PSConfEUSession
+            $null = Get-PSConfEUSession -NoCache
+            $null = Get-PSConfEUSession -CacheDurationMinutes 0
+
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 3 -Exactly
+        }
+
+        It 'keeps the data that NoCache fetched for the next command' {
+            $null = Get-PSConfEUSession -NoCache
+            $null = Get-PSConfEUSession
+
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 1 -Exactly
+        }
+
+        It 'requests again after Clear-PSConfEUCache' {
+            $null = Get-PSConfEUSession
+            Clear-PSConfEUCache
+            $null = Get-PSConfEUSession
+
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 2 -Exactly
+        }
+
+        It 'keeps the cache when Clear-PSConfEUCache is run with WhatIf' {
+            $null = Get-PSConfEUSession
+            Clear-PSConfEUCache -WhatIf
+            $null = Get-PSConfEUSession
+
+            Should -Invoke -ModuleName PSConfEU Invoke-RestMethod -Times 1 -Exactly
+        }
+
+        It 'reports a failed request as a terminating error that names the event' {
+            Mock -ModuleName PSConfEU Invoke-RestMethod { throw 'The remote name could not be resolved' }
+
+            { Get-PSConfEUSession -EventId 'broken' } | Should -Throw "*'broken'*" -ErrorId 'PSConfEU.SessionizeRequestFailed*'
+        }
+
+        It 'rejects a response that is not event data' {
+            Mock -ModuleName PSConfEU Invoke-RestMethod { '<html>Not what you wanted</html>' }
+
+            { Get-PSConfEUSession } | Should -Throw -ErrorId 'PSConfEU.SessionizeInvalidResponse*'
+        }
     }
 }

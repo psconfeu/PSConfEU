@@ -50,6 +50,7 @@ BuildWorkflow:
 ####################################################
 CopyPaths:
   - en-US
+  - PSConfEU.format.ps1xml
 Encoding: UTF8
 VersionedOutputDirectory: true
 

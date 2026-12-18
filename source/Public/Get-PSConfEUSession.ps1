@@ -1,54 +1,97 @@
 function Get-PSConfEUSession {
     <#
     .SYNOPSIS
-        Finds PSConfEU sessions.
+        Gets PSConfEU sessions.
 
     .DESCRIPTION
-        Returns normalized PSConfEU 2027 sessions, with optional wildcard filters.
-        Output objects can be piped directly to standard PowerShell commands.
+        Gets the sessions of PSConfEU from Sessionize as objects, with the speaker, room and
+        category IDs already resolved to names. All filters can be combined.
+
+        Sessions are returned whether or not they have been given a time and a room yet. Use
+        Get-PSConfEUSchedule for only the sessions that are on the schedule.
+
+        The categories and questions that the organisers defined in Sessionize are added as
+        properties named after their titles, for example SessionFormat and Technologies.
 
     .PARAMETER Title
-        Wildcard filter applied to session titles.
+        Gets sessions with this title. Wildcards are supported.
 
     .PARAMETER Speaker
-        Wildcard filter applied to speaker names.
+        Gets sessions presented by these speakers. Wildcards are supported. Speakers from
+        Get-PSConfEUSpeaker can be piped to this parameter.
 
     .PARAMETER Room
-        Wildcard filter applied to room names.
+        Gets sessions in this room. Wildcards are supported.
 
     .PARAMETER Date
-        Event date in yyyy-MM-dd format.
+        Gets sessions that start on this day.
+
+    .PARAMETER Search
+        Gets sessions with this text anywhere in the title, description, speakers, room or
+        categories. If you use wildcards the whole value has to match the pattern.
 
     .PARAMETER EventId
-        Sessionize event identifier. Defaults to PSConfEU 2027.
+        The Sessionize event ID. Defaults to PSConfEU 2027.
+
+    .PARAMETER CacheDurationMinutes
+        How long data from Sessionize is reused before it is requested again. Defaults to 5.
+
+    .PARAMETER NoCache
+        Requests fresh data from Sessionize now, and replaces what is in the cache.
 
     .EXAMPLE
         Get-PSConfEUSession -Speaker '*Smith*'
 
-        Finds sessions by speaker.
+        Gets the sessions of every speaker whose name contains Smith.
 
     .EXAMPLE
-        Get-PSConfEUSession -Title '*PowerShell*' | Select-Object Title, StartsAt, Room, SpeakerNames
+        Get-PSConfEUSession -Search Pester | Select-Object Title, SpeakerNames, SessionFormat
 
-        Lists PowerShell sessions with their time, room, and speakers.
+        Gets the sessions that mention Pester anywhere, with their speakers and format.
+
+    .EXAMPLE
+        Get-PSConfEUSpeaker -Name 'Ada Lovelace' | Get-PSConfEUSession
+
+        Gets the sessions of a speaker from the pipeline.
+
+    .EXAMPLE
+        Get-PSConfEUSession -Date 2027-06-08 -Room 'Main*' | Format-Table StartTime, EndTime, Title
+
+        Gets the sessions on one day in the rooms whose names start with Main.
+
+    .INPUTS
+        PSConfEU.Speaker
+
+    .OUTPUTS
+        PSConfEU.Session
     #>
     [CmdletBinding()]
+    [OutputType('PSConfEU.Session')]
     param (
-        [Parameter()]
+        [Parameter(Position = 0)]
+        [SupportsWildcards()]
         [string] $Title,
 
-        [Parameter()]
-        [string] $Speaker,
+        [Parameter(ValueFromPipelineByPropertyName)]
+        [Alias('FullName')]
+        [SupportsWildcards()]
+        [string[]] $Speaker,
 
         [Parameter()]
+        [SupportsWildcards()]
         [string] $Room,
 
         [Parameter()]
-        [string] $Date,
+        [datetime] $Date,
+
+        [Parameter()]
+        [Alias('Filter')]
+        [SupportsWildcards()]
+        [string] $Search,
 
         [Parameter()]
         [ValidateNotNullOrEmpty()]
-        [string] $EventId = '9d68ehft',
+        [string] $EventId = $script:PSConfEUDefaultEventId,
 
         [Parameter()]
         [ValidateRange(0, 1440)]
@@ -58,6 +101,97 @@ function Get-PSConfEUSession {
         [switch] $NoCache
     )
 
-    Get-PSConfEUSchedule -EventId $EventId -Title $Title -Speaker $Speaker -Room $Room -Date $Date `
-        -Output Object -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache
+    begin {
+        $speakerFilters = [System.Collections.Generic.List[string]]::new()
+    }
+
+    process {
+        foreach ($name in $Speaker) {
+            if ($name) {
+                $speakerFilters.Add($name)
+            }
+        }
+    }
+
+    end {
+        if ($MyInvocation.ExpectingInput -and $speakerFilters.Count -eq 0) {
+            # Nothing came down the pipeline, so there is nothing to look for.
+            return
+        }
+
+        $ignoreCase = [System.Management.Automation.WildcardOptions]::IgnoreCase
+        $titlePattern = if ($Title) { [System.Management.Automation.WildcardPattern]::new($Title, $ignoreCase) }
+        $roomPattern = if ($Room) { [System.Management.Automation.WildcardPattern]::new($Room, $ignoreCase) }
+        $speakerPatterns = foreach ($name in $speakerFilters) {
+            [System.Management.Automation.WildcardPattern]::new($name, $ignoreCase)
+        }
+        $searchPattern = if ($Search) {
+            if (-not [System.Management.Automation.WildcardPattern]::ContainsWildcardCharacters($Search)) {
+                $Search = '*{0}*' -f [System.Management.Automation.WildcardPattern]::Escape($Search)
+            }
+            [System.Management.Automation.WildcardPattern]::new($Search, $ignoreCase)
+        }
+        $day = if ($PSBoundParameters.ContainsKey('Date')) { $Date.Date }
+
+        $entry = Get-PSConfEUData -EventId $EventId -CacheDurationMinutes $CacheDurationMinutes -NoCache:$NoCache
+        if ($null -eq $entry.Sessions) {
+            # Converted and sorted once for each request to Sessionize: scheduled sessions
+            # in running order, then the ones without a time yet.
+            $entry.Sessions = @(
+                ConvertTo-PSConfEUSession -Data $entry.Data |
+                    Sort-Object -Property @{ Expression = { $null -eq $_.StartsAt } }, StartsAt, Room, Title
+            )
+        }
+
+        foreach ($session in $entry.Sessions) {
+            if ($titlePattern -and -not $titlePattern.IsMatch($session.Title)) {
+                continue
+            }
+            if ($roomPattern -and -not $roomPattern.IsMatch([string] $session.Room)) {
+                continue
+            }
+            if ($null -ne $day -and ($null -eq $session.StartsAt -or $session.StartsAt.Date -ne $day)) {
+                continue
+            }
+            if ($speakerPatterns) {
+                $isMatch = $false
+                :speaker foreach ($pattern in $speakerPatterns) {
+                    foreach ($name in $session.Speakers) {
+                        if ($pattern.IsMatch($name)) {
+                            $isMatch = $true
+                            break speaker
+                        }
+                    }
+                }
+                if (-not $isMatch) {
+                    continue
+                }
+            }
+            if ($searchPattern) {
+                $isMatch = $false
+                $candidates = @(
+                    $session.Title
+                    $session.Description
+                    $session.Room
+                    # Speakers and every category are string arrays.
+                    foreach ($property in $session.PSObject.Properties) {
+                        if ($property.Value -is [string[]] -and $property.Name -ne 'SpeakerIds') {
+                            $property.Value
+                        }
+                    }
+                )
+                foreach ($candidate in $candidates) {
+                    if ($candidate -and $searchPattern.IsMatch($candidate)) {
+                        $isMatch = $true
+                        break
+                    }
+                }
+                if (-not $isMatch) {
+                    continue
+                }
+            }
+            # A copy, so that changing an object in the pipeline does not change the cache.
+            $session.PSObject.Copy()
+        }
+    }
 }
