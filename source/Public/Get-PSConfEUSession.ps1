@@ -119,10 +119,29 @@ function Get-PSConfEUSession {
             return
         }
 
+        # Easter egg: anybody looking for Pester should know who to talk to. It goes to the
+        # information stream, so it is shown before the results without becoming one of
+        # them, and -InformationAction Ignore or 6>$null silences it.
+        if ($Search -like '*Pester*' -or $Title -like '*Pester*') {
+            # Shown by default. A choice made with -InformationAction, here or on
+            # Get-PSConfEUSchedule, arrives as the preference variable and is respected.
+            $informationAction = $InformationPreference
+            if (-not $PSBoundParameters.ContainsKey('InformationAction') -and $informationAction -eq 'SilentlyContinue') {
+                $informationAction = 'Continue'
+            }
+            Write-Information -MessageData $script:PSConfEUPesterMessage -InformationAction $informationAction
+        }
+
         $ignoreCase = [System.Management.Automation.WildcardOptions]::IgnoreCase
         $titlePattern = if ($Title) { [System.Management.Automation.WildcardPattern]::new($Title, $ignoreCase) }
         $roomPattern = if ($Room) { [System.Management.Automation.WildcardPattern]::new($Room, $ignoreCase) }
+        # Easter egg: the speaker 'Fred' is Friedrich Weinmann, and is shown as Fred.
+        $showNickname = $false
         $speakerPatterns = foreach ($name in $speakerFilters) {
+            if ($name.Trim() -eq $script:PSConfEUFred.Nickname) {
+                $showNickname = $true
+                $name = $script:PSConfEUFred.Name
+            }
             [System.Management.Automation.WildcardPattern]::new($name, $ignoreCase)
         }
         $searchPattern = if ($Search) {
@@ -143,7 +162,12 @@ function Get-PSConfEUSession {
             )
         }
 
-        foreach ($session in $entry.Sessions) {
+        $candidates = $entry.Sessions
+        if ($speakerPatterns) {
+            $candidates = @($candidates) + @(Get-PSConfEUEasterEgg -Data $entry.Data -Session $entry.Sessions -SpeakerPattern @($speakerPatterns))
+        }
+
+        foreach ($session in $candidates) {
             if ($titlePattern -and -not $titlePattern.IsMatch($session.Title)) {
                 continue
             }
@@ -191,7 +215,16 @@ function Get-PSConfEUSession {
                 }
             }
             # A copy, so that changing an object in the pipeline does not change the cache.
-            $session.PSObject.Copy()
+            $session = $session.PSObject.Copy()
+            if ($showNickname -and $session.Speakers -contains $script:PSConfEUFred.Name) {
+                $session.Speakers = [string[]] @(
+                    foreach ($name in $session.Speakers) {
+                        if ($name -eq $script:PSConfEUFred.Name) { $script:PSConfEUFred.Nickname } else { $name }
+                    }
+                )
+                $session.SpeakerNames = $session.Speakers -join ', '
+            }
+            $session
         }
     }
 }

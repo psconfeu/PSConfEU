@@ -110,7 +110,7 @@ Describe 'PSConfEU Sessionize commands' {
         }
 
         It 'resolves room, speaker, category and question IDs to names' {
-            $result = Get-PSConfEUSession -Title 'Pester for the win'
+            $result = Get-PSConfEUSession -Title 'Pester for the win' 6>$null
 
             $result.Room | Should -Be 'Main Hall'
             $result.Speakers | Should -Be 'Grace Hopper'
@@ -348,6 +348,139 @@ Describe 'PSConfEU Sessionize commands' {
             Get-PSConfEURoom | Should -BeNullOrEmpty
             Get-PSConfEUSession | Should -BeNullOrEmpty
             Get-PSConfEUSpeaker | Should -BeNullOrEmpty
+        }
+    }
+
+    Context 'Easter eggs' {
+        BeforeEach {
+            $json = $script:SessionizeJson.Replace('Grace', 'Friedrich').Replace('Hopper', 'Weinmann').Replace('90min Deep Dive', 'OpenStage Session')
+            Mock -ModuleName PSConfEU Invoke-RestMethod { $json | ConvertFrom-Json }
+        }
+
+        It 'adds open stage sessions when the speaker filter selects only Fred (<Filter>)' -ForEach @(
+            @{ Filter = 'Friedrich Weinmann' }
+            @{ Filter = '*weinmann' }
+            @{ Filter = 'Fried*' }
+        ) {
+            $result = Get-PSConfEUSession -Speaker $Filter
+            $eggs = @($result | Where-Object Title -Like '*things Fred wants to share*')
+
+            $eggs.Count | Should -BeGreaterThan 2
+            $eggs[0].Title | Should -Be 'More things Fred wants to share'
+            $eggs | ForEach-Object {
+                $_.Speakers | Should -Be 'Friedrich Weinmann'
+                $_.SessionFormat | Should -Be 'OpenStage Session'
+                $_.StartsAt | Should -BeNullOrEmpty
+                $_.PSObject.Properties.Name -join ',' | Should -Be ($result[0].PSObject.Properties.Name -join ',')
+                $_.PSObject.TypeNames | Should -Contain 'PSConfEU.Session'
+            }
+            # His real sessions are still there, and come first.
+            $result[0].Title | Should -Be 'PowerShell at scale'
+        }
+
+        It 'adds them for Fred from the pipeline' {
+            Get-PSConfEUSpeaker -Name 'Friedrich Weinmann' | Get-PSConfEUSession |
+                Where-Object Title -Like '*things Fred wants to share*' | Should -Not -BeNullOrEmpty
+        }
+
+        It 'does not add them for <Case>' -ForEach @(
+            @{ Case = 'no speaker filter'; Parameters = @{ } }
+            @{ Case = 'another speaker'; Parameters = @{ Speaker = 'Ada Lovelace' } }
+            @{ Case = 'a filter that selects other speakers too'; Parameters = @{ Speaker = '*' } }
+            @{ Case = 'Fred and another speaker'; Parameters = @{ Speaker = 'Friedrich Weinmann', 'Ada Lovelace' } }
+        ) {
+            Get-PSConfEUSession @Parameters | Where-Object Title -Like '*things Fred wants to share*' | Should -BeNullOrEmpty
+        }
+
+        It 'finds Friedrich Weinmann as the speaker Fred, and shows him as Fred' {
+            $result = Get-PSConfEUSession -Speaker fred
+
+            $result.Title | Should -Contain 'Pester for the win'
+            $result.Title | Should -Contain 'More things Fred wants to share'
+            ($result | Where-Object Title -EQ 'Pester for the win').Speakers | Should -Be 'Fred'
+            ($result | Where-Object Title -EQ 'PowerShell at scale').SpeakerNames | Should -Be 'Ada Lovelace, Fred'
+            ($result | Where-Object Title -EQ 'More things Fred wants to share').SpeakerNames | Should -Be 'Fred'
+            $result.Speakers | Should -Not -Contain 'Friedrich Weinmann'
+        }
+
+        It 'shows the speaker Fred as Fred, also through the pipeline' {
+            $speaker = Get-PSConfEUSpeaker -Name Fred
+
+            $speaker | Should -HaveCount 1
+            $speaker.FullName | Should -Be 'Fred'
+            $speaker.LastName | Should -Be 'Weinmann'
+            ($speaker | Get-PSConfEUSession).Title | Should -Contain 'Even more things Fred wants to share'
+        }
+
+        It 'keeps his full name when he is asked for by his full name' {
+            (Get-PSConfEUSession -Speaker 'Friedrich Weinmann').Speakers | Should -Not -Contain 'Fred'
+            (Get-PSConfEUSpeaker -Name 'Friedrich Weinmann').FullName | Should -Be 'Friedrich Weinmann'
+            (Get-PSConfEUSession).Speakers | Should -Not -Contain 'Fred'
+        }
+
+        It 'does not change the cached data' {
+            $null = Get-PSConfEUSession -Speaker Fred
+            $null = Get-PSConfEUSpeaker -Name Fred
+
+            (Get-PSConfEUSession).Speakers | Should -Not -Contain 'Fred'
+            (Get-PSConfEUSpeaker).FullName | Should -Not -Contain 'Fred'
+        }
+
+        It 'points anybody searching for Pester to Jakub (<Case>)' -ForEach @(
+            @{ Case = 'Search'; Parameters = @{ Search = 'pester' } }
+            @{ Case = 'Search with wildcards'; Parameters = @{ Search = '*Pester*' } }
+            @{ Case = 'Title'; Parameters = @{ Title = 'Pester*' } }
+        ) {
+            $result = Get-PSConfEUSession @Parameters -InformationVariable information 6>$null
+
+            $information | Should -HaveCount 1
+            $information[0].MessageData | Should -BeLike '*Jakub*Pester*'
+            # The message is not one of the results.
+            $result.Title | Should -Be 'Pester for the win'
+        }
+
+        It 'says it once for the schedule, and keeps it out of the export' {
+            $csv = Get-PSConfEUSchedule -Search Pester -Output Csv -FileDirectory $TestDrive -InformationVariable information 6>$null
+
+            $information | Should -HaveCount 1
+            $csv | Should -BeOfType ([System.IO.FileInfo])
+            Get-Content -LiteralPath $csv.FullName -Raw | Should -Not -Match 'Jakub'
+        }
+
+        It 'can be silenced with InformationAction' {
+            $output = Get-PSConfEUSession -Search Pester -InformationAction Ignore 6>&1
+            $schedule = Get-PSConfEUSchedule -Search Pester -InformationAction Ignore 6>&1
+
+            $output | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | Should -BeNullOrEmpty
+            $schedule | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | Should -BeNullOrEmpty
+        }
+
+        It 'says nothing for other searches' {
+            $null = Get-PSConfEUSession -Search scale -InformationVariable information 6>$null
+            $null = Get-PSConfEUSession -InformationVariable all 6>$null
+
+            $information | Should -BeNullOrEmpty
+            $all | Should -BeNullOrEmpty
+        }
+
+        It 'applies the other filters to them' {
+            Get-PSConfEUSession -Speaker 'Friedrich Weinmann' -Title 'Even more*' | Should -HaveCount 1
+            Get-PSConfEUSession -Speaker 'Friedrich Weinmann' -Date 2027-06-08 |
+                Where-Object Title -Like '*things Fred wants to share*' | Should -BeNullOrEmpty
+        }
+
+        It 'keeps them out of the schedule and its exports' {
+            $schedule = Get-PSConfEUSchedule -Speaker 'Friedrich Weinmann'
+            $csv = Get-PSConfEUSchedule -Speaker 'Friedrich Weinmann' -Output Csv -FileDirectory $TestDrive
+
+            $schedule.Title | Should -Be 'PowerShell at scale', 'Pester for the win'
+            Get-Content -LiteralPath $csv.FullName -Raw | Should -Not -Match 'Fred wants to share'
+        }
+
+        It 'does not add them to an event where Fred is not speaking' {
+            Mock -ModuleName PSConfEU Invoke-RestMethod { $script:SessionizeJson | ConvertFrom-Json }
+
+            Get-PSConfEUSession -Speaker 'Friedrich Weinmann' | Should -BeNullOrEmpty
         }
     }
 

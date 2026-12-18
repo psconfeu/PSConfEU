@@ -82,7 +82,13 @@ function Get-PSConfEUSpeaker {
             return
         }
 
+        # Easter egg: the speaker 'Fred' is Friedrich Weinmann, and is shown as Fred.
+        $showNickname = $false
         $patterns = foreach ($filter in $nameFilters) {
+            if ($filter.Trim() -eq $script:PSConfEUFred.Nickname) {
+                $showNickname = $true
+                $filter = $script:PSConfEUFred.Name
+            }
             [System.Management.Automation.WildcardPattern]::new($filter, [System.Management.Automation.WildcardOptions]::IgnoreCase)
         }
 
@@ -100,7 +106,11 @@ function Get-PSConfEUSpeaker {
             }
             foreach ($pattern in $patterns) {
                 if ($pattern.IsMatch($speaker.FullName)) {
-                    $speaker.PSObject.Copy()
+                    $speaker = $speaker.PSObject.Copy()
+                    if ($showNickname -and $speaker.FullName -eq $script:PSConfEUFred.Name) {
+                        $speaker.FullName = $script:PSConfEUFred.Nickname
+                    }
+                    $speaker
                     break
                 }
             }
