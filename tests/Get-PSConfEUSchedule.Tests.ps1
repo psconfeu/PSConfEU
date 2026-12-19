@@ -83,7 +83,7 @@ BeforeAll {
 Describe 'PSConfEU module' {
     It 'exports exactly the documented commands' {
         (Get-Command -Module PSConfEU).Name | Sort-Object | Should -Be @(
-            'Clear-PSConfEUCache', 'Get-PSConfEURoom', 'Get-PSConfEUSchedule', 'Get-PSConfEUSession', 'Get-PSConfEUSpeaker'
+            'Clear-PSConfEUCache', 'Get-PSConfEUHallwayTrack', 'Get-PSConfEURoom', 'Get-PSConfEUSchedule', 'Get-PSConfEUSession', 'Get-PSConfEUSpeaker'
         )
     }
 
@@ -433,8 +433,7 @@ Describe 'PSConfEU Sessionize commands' {
         ) {
             $result = Get-PSConfEUSession @Parameters -InformationVariable information 6>$null
 
-            $information | Should -HaveCount 1
-            $information[0].MessageData | Should -BeLike '*Jakub*Pester*'
+            @(@($information.MessageData) -like '*Jakub*Pester*') | Should -HaveCount 1
             # The message is not one of the results.
             $result.Title | Should -Be 'Pester for the win'
         }
@@ -442,7 +441,7 @@ Describe 'PSConfEU Sessionize commands' {
         It 'says it once for the schedule, and keeps it out of the export' {
             $csv = Get-PSConfEUSchedule -Search Pester -Output Csv -FileDirectory $TestDrive -InformationVariable information 6>$null
 
-            $information | Should -HaveCount 1
+            @(@($information.MessageData) -like '*Jakub*') | Should -HaveCount 1
             $csv | Should -BeOfType ([System.IO.FileInfo])
             Get-Content -LiteralPath $csv.FullName -Raw | Should -Not -Match 'Jakub'
         }
@@ -455,12 +454,263 @@ Describe 'PSConfEU Sessionize commands' {
             $schedule | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | Should -BeNullOrEmpty
         }
 
-        It 'says nothing for other searches' {
+        It 'says nothing for other searches at an event without Fred' {
+            Mock -ModuleName PSConfEU Invoke-RestMethod { $script:SessionizeJson | ConvertFrom-Json }
+
             $null = Get-PSConfEUSession -Search scale -InformationVariable information 6>$null
             $null = Get-PSConfEUSession -InformationVariable all 6>$null
+            $null = Get-PSConfEUSchedule -InformationVariable schedule 6>$null
 
             $information | Should -BeNullOrEmpty
             $all | Should -BeNullOrEmpty
+            $schedule | Should -BeNullOrEmpty
+        }
+
+        It 'reminds every result of Fred''s additional sessions, once' {
+            $null = Get-PSConfEUSession -InformationVariable sessions 6>$null
+            $null = Get-PSConfEUSchedule -InformationVariable schedule 6>$null
+            $null = Get-PSConfEUSession -Title 'No such session' -InformationVariable nothing 6>$null
+
+            $sessions.MessageData | Should -Be "Don't miss Fred's additional sessions."
+            @(@($schedule.MessageData) -like '*Fred*') | Should -HaveCount 1
+            $nothing | Should -BeNullOrEmpty
+        }
+
+        It 'has a message for a search for <Search>' -ForEach @(
+            @{ Search = 'beard'; Expected = 'You are looking for Rob. Follow the laughter.' }
+            @{ Search = 'grey beards'; Expected = 'You are looking for Rob. Follow the laughter.' }
+            @{ Search = 'AI'; Expected = 'This result was written by a human. Probably.' }
+            @{ Search = '*ai*'; Expected = 'This result was written by a human. Probably.' }
+            @{ Search = 'sleep'; Expected = 'Not on the schedule. Try again after the conference.' }
+            @{ Search = '42'; Expected = 'The answer. But what was the question?' }
+            @{ Search = 'VBScript'; Expected = 'No sessions found. This is a PowerShell conference.' }
+            @{ Search = 'cmd'; Expected = 'No sessions found. This is a PowerShell conference.' }
+            @{ Search = 'batch'; Expected = 'No sessions found. This is a PowerShell conference.' }
+        ) {
+            $null = Get-PSConfEUSession -Search $Search -InformationVariable information 6>$null
+
+            $information.MessageData | Should -Contain $Expected
+        }
+
+        It 'does not mistake part of a word for <Search>' -ForEach @(
+            @{ Search = 'practical'; Unexpected = '*written by a human*' }
+            @{ Search = 'wait'; Unexpected = '*written by a human*' }
+        ) {
+            $null = Get-PSConfEUSession -Search $Search -InformationVariable information 6>$null
+
+            @(@($information.MessageData) -like $Unexpected) | Should -HaveCount 0
+        }
+
+        It 'does not claim there are no sessions when the search found some' {
+            $json = $script:SessionizeJson.Replace('A practical session', 'From cmd to PowerShell')
+            Mock -ModuleName PSConfEU Invoke-RestMethod { $json | ConvertFrom-Json }
+
+            $result = Get-PSConfEUSession -Search cmd -InformationVariable information 6>$null
+
+            $result | Should -HaveCount 1
+            @(@($information.MessageData) -like 'No sessions found*') | Should -HaveCount 0
+        }
+
+        It 'quotes Jeffrey Snover on Write-Host, with the source' {
+            $null = Get-PSConfEUSession -Search 'Write-Host' -InformationVariable information 6>$null
+
+            $information.MessageData | Should -Contain '"Write-Host is almost always the wrong thing to do because it interferes with automation."'
+            @(@($information.MessageData) -like '*Jeffrey Snover, "Write-Host Considered Harmful", 2013') | Should -HaveCount 1
+        }
+
+        It 'draws Jeffrey for a search for Monad (<Case>)' -ForEach @(
+            @{ Case = 'Search'; Parameters = @{ Search = 'monad' } }
+            @{ Case = 'Title'; Parameters = @{ Title = '*Monad*' } }
+        ) {
+            $null = Get-PSConfEUSession @Parameters -InformationVariable information 6>$null
+
+            $art = @(@($information.MessageData) -like '*Monad Manifesto (2002)*')
+            $art | Should -HaveCount 1
+            $art[0] | Should -BeLike '*Jeffrey Snover*'
+            ($art[0] -split "`n").Count | Should -BeGreaterThan 10
+        }
+
+        Context 'Coffee and beer' {
+            BeforeEach {
+                $json = $script:SessionizeJson.Replace('"title": "Lunch"', '"title": "Coffee Break"')
+                Mock -ModuleName PSConfEU Invoke-RestMethod { $json | ConvertFrom-Json }
+            }
+
+            It 'finds the next coffee break on the real schedule' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 9, 8, 0, 0) }
+
+                $null = Get-PSConfEUSession -Search coffee -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'Next coffee is at 12:00 in Side Room: Coffee Break.'
+            }
+
+            It 'names the day when the next coffee break is on another day' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 8, 15, 0, 0) }
+
+                $null = Get-PSConfEUSession -Search coffee -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'Next coffee is at 12:00 on Wednesday 9 June in Side Room: Coffee Break.'
+            }
+
+            It 'knows when the coffee breaks are over' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 9, 12, 30, 0) }
+
+                $null = Get-PSConfEUSession -Search coffee -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'The coffee breaks are over. There must be a kettle somewhere.'
+            }
+
+            It 'says so when there is no beer on the schedule yet' {
+                $null = Get-PSConfEUSession -Search beer -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'Beer is not on the schedule yet. Patience.'
+            }
+        }
+
+        Context 'Dates outside the conference' {
+            It 'counts down to the start for a date before the conference' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 1, 10, 0, 0) }
+
+                $null = Get-PSConfEUSession -Date 2027-06-02 -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'PSConfEU 2027 starts on Tuesday 8 June 2027. Only 7 days to go.'
+            }
+
+            It 'says day, not days, on the eve of the conference' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 7, 23, 0, 0) }
+
+                $null = Get-PSConfEUSession -Date 2027-06-01 -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'PSConfEU 2027 starts on Tuesday 8 June 2027. Only 1 day to go.'
+            }
+
+            It 'says goodbye for a date after the conference' {
+                $null = Get-PSConfEUSession -Date 2027-06-20 -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'PSConfEU 2027 ends on 9 June. See you next year.'
+            }
+
+            It 'counts down to the next event once its start is known' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 7, 1, 10, 0, 0) }
+                InModuleScope PSConfEU { $script:PSConfEUNextEventStart = [datetime]::new(2028, 6, 19) }
+                try {
+                    $null = Get-PSConfEUSession -Date 2027-06-20 -InformationVariable information 6>$null
+                }
+                finally {
+                    InModuleScope PSConfEU { $script:PSConfEUNextEventStart = $null }
+                }
+
+                $information.MessageData | Should -Contain 'PSConfEU 2027 ends on 9 June. The next one starts in 354 days.'
+            }
+
+            It 'says nothing about dates for a day of the conference' {
+                $null = Get-PSConfEUSession -Date 2027-06-08 -InformationVariable information 6>$null
+
+                @(@($information.MessageData) -like 'PSConfEU 2027*') | Should -HaveCount 0
+            }
+
+            It 'uses the announced dates until there is a schedule' {
+                Mock -ModuleName PSConfEU Invoke-RestMethod { '{"sessions":[],"speakers":[],"questions":[],"categories":[],"rooms":[]}' | ConvertFrom-Json }
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 11, 10, 0, 0) }
+
+                $null = Get-PSConfEUSession -Date 2027-06-12 -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Be 'PSConfEU 2027 starts on Monday 21 June 2027. Only 10 days to go.'
+            }
+        }
+
+        Context 'The schedule knows what time it is' {
+            It 'says what is on now and what is next during the conference' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 8, 9, 30, 0) }
+
+                $result = Get-PSConfEUSchedule -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'On now: PowerShell at scale (Main Hall)'
+                $information.MessageData | Should -Contain 'Next at 11:00: Pester for the win (Main Hall)'
+                $result | Should -HaveCount 3
+            }
+
+            It 'names the day when the next session is tomorrow' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 8, 18, 0, 0) }
+
+                $null = Get-PSConfEUSchedule -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'Next at Wednesday 12:00: Lunch (Side Room)'
+                @(@($information.MessageData) -like 'On now*') | Should -HaveCount 0
+            }
+
+            It 'keeps quiet about now and next when the schedule is filtered, or it is not the conference' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 8, 9, 30, 0) }
+                $null = Get-PSConfEUSchedule -Room 'Main*' -InformationVariable filtered 6>$null
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 5, 8, 9, 30, 0) }
+                $null = Get-PSConfEUSchedule -InformationVariable early 6>$null
+
+                @(@($filtered.MessageData) -like '*now*') + @(@($filtered.MessageData) -like 'Next*') | Should -HaveCount 0
+                @(@($early.MessageData) -like '*now*') + @(@($early.MessageData) -like 'Next*') | Should -HaveCount 0
+            }
+
+            It 'sends everybody home on the last day' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 9, 16, 0, 0) }
+
+                $null = Get-PSConfEUSchedule -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'Go home. Hug your family. Submit a session for next year.'
+            }
+
+            It 'has an April fool that leaves the rooms alone' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 4, 1, 9, 0, 0) }
+
+                $result = Get-PSConfEUSchedule -InformationVariable information 6>$null
+
+                $information.MessageData | Should -Contain 'All sessions have moved to Room 404 (Not Found).'
+                $information.MessageData | Should -Contain 'April fool. The rooms below are the right ones.'
+                $result.Room | Should -Be 'Main Hall', 'Main Hall', 'Side Room'
+            }
+
+            It 'keeps all of it out of files and JSON' {
+                Mock -ModuleName PSConfEU Get-PSConfEUNow { [datetime]::new(2027, 6, 9, 12, 30, 0) }
+
+                $null = Get-PSConfEUSchedule -Output Json -InformationVariable jsonMessages 6>$null
+                $null = Get-PSConfEUSchedule -Output Csv -FileDirectory $TestDrive -InformationVariable csvMessages 6>$null
+
+                @(@($jsonMessages.MessageData) -like '*Go home*') + @(@($csvMessages.MessageData) -like '*Go home*') | Should -HaveCount 0
+                @(@($jsonMessages.MessageData) -like 'On now*') + @(@($csvMessages.MessageData) -like 'On now*') | Should -HaveCount 0
+            }
+        }
+
+        Context 'Get-PSConfEUHallwayTrack' {
+            It 'returns one speaker and suggests a session to ask about' {
+                Mock -ModuleName PSConfEU Get-Random { $InputObject[0] }
+
+                $result = Get-PSConfEUHallwayTrack -InformationVariable information 6>$null
+
+                $result | Should -HaveCount 1
+                $result.PSObject.TypeNames | Should -Contain 'PSConfEU.Speaker'
+                $result.FullName | Should -Be 'Ada Lovelace'
+                $information.MessageData | Should -Be "Go and say hello to Ada Lovelace. Ask about 'PowerShell at scale'."
+            }
+
+            It 'never suggests a session that was declined, or a speaker who only has those' {
+                $json = $json.Replace('"status": "Nominated"', '"status": "Declined"').Replace('"speakers": ["speaker-1", "speaker-2"]', '"speakers": ["speaker-2"]').Replace('"sessions": [1001, 1003]', '"sessions": [1003]')
+                Mock -ModuleName PSConfEU Invoke-RestMethod { $json | ConvertFrom-Json }
+
+                $names = 1..20 | ForEach-Object { (Get-PSConfEUHallwayTrack 6>$null).FullName }
+
+                $names | Sort-Object -Unique | Should -Be 'Friedrich Weinmann'
+            }
+
+            It 'returns nothing before there are speakers' {
+                Mock -ModuleName PSConfEU Invoke-RestMethod { '{"sessions":[],"speakers":[],"questions":[],"categories":[],"rooms":[]}' | ConvertFrom-Json }
+
+                Get-PSConfEUHallwayTrack 6>$null | Should -BeNullOrEmpty
+            }
+        }
+
+        It 'asks about Fred before clearing the cache with Confirm' {
+            InModuleScope PSConfEU {
+                $command = Get-Command Clear-PSConfEUCache
+                $command.Definition | Should -Match 'Are you sure\? Fred has more things to share\.'
+            }
         }
 
         It 'applies the other filters to them' {

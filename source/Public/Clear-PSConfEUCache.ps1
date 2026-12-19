@@ -22,7 +22,9 @@ function Clear-PSConfEUCache {
     [OutputType([void])]
     param ()
 
-    if ($PSCmdlet.ShouldProcess('PSConfEU Sessionize cache', 'Clear')) {
+    # Target and action for -WhatIf and -Verbose, then the question and caption for -Confirm.
+    $description = 'Performing the operation "Clear" on target "PSConfEU Sessionize cache".'
+    if ($PSCmdlet.ShouldProcess($description, 'Are you sure? Fred has more things to share.', 'Clear the PSConfEU cache')) {
         $script:PSConfEUCache.Clear()
     }
 }

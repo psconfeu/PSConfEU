@@ -65,6 +65,7 @@ function Get-PSConfEUSession {
     .OUTPUTS
         PSConfEU.Session
     #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseOutputTypeCorrectly', '', Justification = 'The array holds PSConfEU.Session objects, which is declared. The rule cannot see custom type names.')]
     [CmdletBinding()]
     [OutputType('PSConfEU.Session')]
     param (
@@ -119,19 +120,7 @@ function Get-PSConfEUSession {
             return
         }
 
-        # Easter egg: anybody looking for Pester should know who to talk to. It goes to the
-        # information stream, so it is shown before the results without becoming one of
-        # them, and -InformationAction Ignore or 6>$null silences it.
-        if ($Search -like '*Pester*' -or $Title -like '*Pester*') {
-            # Shown by default. A choice made with -InformationAction, here or on
-            # Get-PSConfEUSchedule, arrives as the preference variable and is respected.
-            $informationAction = $InformationPreference
-            if (-not $PSBoundParameters.ContainsKey('InformationAction') -and $informationAction -eq 'SilentlyContinue') {
-                $informationAction = 'Continue'
-            }
-            Write-Information -MessageData $script:PSConfEUPesterMessage -InformationAction $informationAction
-        }
-
+        $searchText = $Search
         $ignoreCase = [System.Management.Automation.WildcardOptions]::IgnoreCase
         $titlePattern = if ($Title) { [System.Management.Automation.WildcardPattern]::new($Title, $ignoreCase) }
         $roomPattern = if ($Room) { [System.Management.Automation.WildcardPattern]::new($Room, $ignoreCase) }
@@ -167,7 +156,7 @@ function Get-PSConfEUSession {
             $candidates = @($candidates) + @(Get-PSConfEUEasterEgg -Data $entry.Data -Session $entry.Sessions -SpeakerPattern @($speakerPatterns))
         }
 
-        foreach ($session in $candidates) {
+        $results = foreach ($session in $candidates) {
             if ($titlePattern -and -not $titlePattern.IsMatch($session.Title)) {
                 continue
             }
@@ -193,7 +182,7 @@ function Get-PSConfEUSession {
             }
             if ($searchPattern) {
                 $isMatch = $false
-                $candidates = @(
+                $searchable = @(
                     $session.Title
                     $session.Description
                     $session.Room
@@ -204,7 +193,7 @@ function Get-PSConfEUSession {
                         }
                     }
                 )
-                foreach ($candidate in $candidates) {
+                foreach ($candidate in $searchable) {
                     if ($candidate -and $searchPattern.IsMatch($candidate)) {
                         $isMatch = $true
                         break
@@ -226,5 +215,26 @@ function Get-PSConfEUSession {
             }
             $session
         }
+        $results = @($results)
+
+        # Easter eggs. They go to the information stream, so they are shown before the
+        # results without becoming one of them, and -InformationAction Ignore or 6>$null
+        # silences them.
+        $messageParameters = @{
+            Entry       = $entry
+            EventId     = $EventId
+            Search      = $searchText
+            Title       = $Title
+            ResultCount = $results.Count
+        }
+        if ($PSBoundParameters.ContainsKey('Date')) {
+            $messageParameters['Date'] = $Date
+        }
+        $informationAction = Get-PSConfEUInformationAction -BoundParameters $PSBoundParameters -Preference $InformationPreference
+        foreach ($message in Get-PSConfEUSessionMessage @messageParameters) {
+            Write-Information -MessageData $message -InformationAction $informationAction
+        }
+
+        $results
     }
 }

@@ -7,6 +7,27 @@ $script:PSConfEUFred = @{
 # Shown before the results of any search for Pester.
 $script:PSConfEUPesterMessage = 'Go and talk with Jakub, he is here and he is always happy to talk about Pester.'
 
+# Shown for any search for Monad. A drawing, not a likeness.
+$script:PSConfEUMonadArt = @"
+
+           .-~~~~~~~-.
+         .'           '.
+        /   _       _   \
+       |  .---.   .---.  |
+       |  | o |---| o |  |
+       |  '---'   '---'  |
+       |        ^        |
+        \    \_____/    /
+         '.           .'
+           '-._____.-'
+
+   Jeffrey Snover, author of the Monad Manifesto (2002),
+   where PowerShell began.
+
+   PS C:\> Get-Process | Where-Object Name -eq 'Monad' | Rename-Item -NewName 'PowerShell'
+
+"@
+
 function Get-PSConfEUEasterEgg {
     <#
     .SYNOPSIS

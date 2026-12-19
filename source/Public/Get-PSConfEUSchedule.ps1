@@ -151,6 +151,19 @@ function Get-PSConfEUSchedule {
     }
 
     if ($Output -eq 'Object') {
+        # Time-aware easter eggs, on the information stream. Only for objects: a file or
+        # JSON is usually made by a script.
+        $entry = Get-PSConfEUData -EventId $EventId -CacheDurationMinutes 1440
+        $scheduleMessageParameters = @{
+            Session    = $sessions
+            EventDate  = Get-PSConfEUEventDate -Data $entry.Data -EventId $EventId
+            Unfiltered = -not ($PSBoundParameters.Keys | Where-Object { $_ -in 'Title', 'Speaker', 'Room', 'Date', 'Search' })
+        }
+        $informationAction = Get-PSConfEUInformationAction -BoundParameters $PSBoundParameters -Preference $InformationPreference
+        foreach ($message in Get-PSConfEUScheduleMessage @scheduleMessageParameters) {
+            Write-Information -MessageData $message -InformationAction $informationAction
+        }
+
         $sessions
         return
     }

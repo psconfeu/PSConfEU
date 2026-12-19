@@ -3,6 +3,13 @@
 $script:PSConfEUDefaultEventId = '9d68ehft' # PSConfEU 2027
 $script:PSConfEUCache = @{}
 
+# The announced days of each event, used until Sessionize has a schedule to read them from.
+$script:PSConfEUEventDates = @{
+    '9d68ehft' = @{ Start = [datetime]::new(2027, 6, 21); End = [datetime]::new(2027, 6, 24) }
+}
+# The first day of the event after the default one. Set it when it has been announced.
+$script:PSConfEUNextEventStart = $null
+
 function Get-PSConfEUData {
     <#
     .SYNOPSIS
